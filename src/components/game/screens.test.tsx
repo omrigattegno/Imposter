@@ -13,7 +13,6 @@ import { createInitialState, reduce } from '../../game/engine';
 import { GameProvider, useGameState } from '../../game/store';
 import type { GameState, Lang } from '../../game/types';
 import { NavProvider } from '../../nav';
-import { CluesScreen } from '../../screens/CluesScreen';
 import { DiscussionScreen } from '../../screens/DiscussionScreen';
 import { GuessScreen } from '../../screens/GuessScreen';
 import { ResultsScreen } from '../../screens/ResultsScreen';
@@ -123,14 +122,9 @@ function startedRound(lang: Lang = 'en'): GameState {
     starterId: 'p1',
   });
 }
-function atClues(lang: Lang = 'en'): GameState {
+function atDiscussion(lang: Lang = 'en'): GameState {
   let s = startedRound(lang);
   for (let i = 0; i < NAMES.length; i++) s = reduce(s, { type: 'REVEAL_NEXT' });
-  return s;
-}
-function atDiscussion(): GameState {
-  let s = atClues();
-  for (let i = 0; i < NAMES.length * s.round!.config.clueRounds; i++) s = reduce(s, { type: 'CLUE_NEXT' });
   return s;
 }
 function atVote(): GameState {
@@ -239,50 +233,73 @@ describe('Reveal', () => {
   });
 });
 
-describe('Clues', () => {
-  it('shows the speaker large with the hint bubble, the seats row and the round chip', () => {
-    const m = mount(<CluesScreen />, atClues());
+describe('Talk screen (spoken clues)', () => {
+  it('shows who starts large, the clockwise turn order, and both ways to vote', () => {
+    const m = mount(<DiscussionScreen />, atDiscussion());
     const c = m.c;
-    expect(byId(c, 'clues-round')?.textContent).toContain('1');
-    expect(byId(c, 'clues-speaker')?.textContent).toBe('Yossi');
-    const big = q(c, '.clues__avatar [data-avatar]');
-    expect(big?.getAttribute('data-avatar')).toBe(AVATAR_IDS[1]);
-    expect(q(c, '.bubble')?.textContent).toContain('clue');
-    expect(q(c, '.bubble__dots')).toBeNull();
+    expect(byId(c, 'talk-starter')?.textContent).toBe('Yossi');
+    expect(q(c, '.clues__avatar [data-avatar]')?.getAttribute('data-avatar')).toBe(AVATAR_IDS[1]);
+    expect(q(c, '.bubble')?.textContent).toContain('clockwise');
     const seats = qa(c, '.turn-seat');
     expect(seats).toHaveLength(4);
     expect(seats[0].classList.contains('is-current')).toBe(true);
-    expect(seats[0].querySelector('[data-avatar]')?.getAttribute('data-avatar')).toBe(AVATAR_IDS[1]);
     expect(seats[3].querySelector('[data-avatar]')?.getAttribute('data-avatar')).toBe(AVATAR_IDS[0]);
-
+    expect(byId(c, 'discussion-vote')).not.toBeNull();
+    expect(byId(c, 'discussion-verbal')).not.toBeNull();
+    // The timer is optional: nothing runs until someone starts it.
+    expect(byId(c, 'discussion-clock')).toBeNull();
+    expect(m.state().round?.discussionEndsAt).toBeNull();
     tick(500);
-    click(byId(c, 'clues-next'));
-    expect(m.state().round?.clueTurn).toBe(1);
-    expect(byId(c, 'clues-speaker')?.textContent).toBe('Noa');
-    expect(q(c, '.bubble__dots')).not.toBeNull();
-    expect(qa(c, '.turn-seat')[0].classList.contains('is-done')).toBe(true);
-    expect(qa(c, '.turn-seat')[1].classList.contains('is-current')).toBe(true);
+    click(byId(c, 'discussion-vote'));
+    expect(m.state().phase).toBe('vote');
   });
-});
 
-describe('Discussion', () => {
-  it('seats every avatar thinking around the clock; the ring pulses through the last 10 s', () => {
+  it('the optional timer starts on tap and pulses through the last 10 s', () => {
     const m = mount(<DiscussionScreen />, atDiscussion());
     const c = m.c;
-    const seats = qa(c, '.avatar-ring__seat [data-avatar]');
-    expect(seats).toHaveLength(4);
-    for (const s of seats) expect(s.getAttribute('data-mood')).toBe('think');
+    click(byId(c, 'discussion-timer-start'));
+    expect(m.state().round?.discussionEndsAt).not.toBeNull();
     expect(byId(c, 'discussion-clock')?.textContent).toBe('1:00');
     expect(q(c, '.discussion__ring')?.classList.contains('anim-pulse')).toBe(false);
-    expect(m.state().round?.discussionEndsAt).not.toBeNull();
-
     tick(51_000);
     expect(q(c, '.discussion__ring')?.classList.contains('anim-pulse')).toBe(true);
     tick(10_000);
     expect(q(c, '.discussion__ring')?.classList.contains('is-done')).toBe(true);
-    for (const s of qa(c, '.avatar-ring__seat [data-avatar]')) expect(s.getAttribute('data-mood')).toBe('shocked');
-    click(byId(c, 'discussion-vote'));
-    expect(m.state().phase).toBe('vote');
+  });
+
+  it('hides the timer when it is off in Settings', () => {
+    let s = atDiscussion();
+    s = { ...s, round: { ...s.round!, config: { ...s.round!.config, discussionSeconds: 0 } } };
+    const m = mount(<DiscussionScreen />, s);
+    expect(byId(m.c, 'discussion-timer-start')).toBeNull();
+  });
+
+  it('reports a verbal vote: pick who was voted out, confirm, and the round moves on', () => {
+    const m = mount(<DiscussionScreen />, atDiscussion());
+    const c = m.c;
+    tick(500);
+    click(byId(c, 'discussion-verbal'));
+    expect(byId(c, 'verbal-sheet')).not.toBeNull();
+    const opts = qa(c, '[data-testid="verbal-opt"]');
+    expect(opts.map((o) => o.getAttribute('data-player-id'))).toEqual(['p0', 'p1', 'p2', 'p3']);
+    expect((byId(c, 'verbal-confirm') as HTMLButtonElement).disabled).toBe(true);
+    click(opts[2]);
+    expect(opts[2].getAttribute('aria-checked')).toBe('true');
+    click(byId(c, 'verbal-confirm'));
+    // p2 is the Imposter: caught, so the guess comes next.
+    expect(m.state().phase).toBe('guess');
+    expect(m.state().round?.outcome?.verbal).toBe(true);
+  });
+
+  it('can report that nobody was voted out', () => {
+    const m = mount(<DiscussionScreen />, atDiscussion());
+    const c = m.c;
+    tick(500);
+    click(byId(c, 'discussion-verbal'));
+    click(byId(c, 'verbal-nobody'));
+    click(byId(c, 'verbal-confirm'));
+    expect(m.state().phase).toBe('results');
+    expect(m.state().round?.outcome).toMatchObject({ verbal: true, votedOutId: null, winner: 'imposter' });
   });
 });
 
@@ -425,7 +442,6 @@ describe('Results', () => {
   it('renders the Hebrew results with the Imposter name isolated', () => {
     let s = startedRound('he');
     for (let i = 0; i < 4; i++) s = reduce(s, { type: 'REVEAL_NEXT' });
-    for (let i = 0; i < 8; i++) s = reduce(s, { type: 'CLUE_NEXT' });
     s = reduce(s, { type: 'DISCUSSION_DONE' });
     for (const id of ['p0', 'p1', 'p2', 'p3']) s = reduce(s, { type: 'CAST_VOTE', voterId: id, votedId: id === IMPOSTER ? 'p0' : IMPOSTER });
     s = reduce(s, { type: 'SUBMIT_GUESS', guess: '' });
@@ -435,9 +451,23 @@ describe('Results', () => {
   });
 });
 
+describe('Results after a verbal vote', () => {
+  it('says the vote was out loud and shows no per-vote tally', () => {
+    let s = reduce(atDiscussion(), { type: 'REPORT_VOTE', votedOutId: 'p1' });
+    expect(s.phase).toBe('results');
+    const m = mount(<ResultsScreen />, s);
+    expect(q(m.c, '.results__voted')?.textContent).toContain('out loud');
+    expect(q(m.c, '.results__voted')?.textContent).toContain('Yossi');
+    expect(q(m.c, '.tally')).toBeNull();
+    s = reduce(atDiscussion(), { type: 'REPORT_VOTE', votedOutId: null });
+    const m2 = mount(<ResultsScreen />, s);
+    expect(q(m2.c, '.results__voted')?.textContent).toContain('nobody');
+  });
+});
+
 describe('GameMenu', () => {
   it('opens a bottom sheet with Home / Quit round / End game', () => {
-    const m = mount(<CluesScreen />, atClues());
+    const m = mount(<DiscussionScreen />, atDiscussion());
     const c = m.c;
     expect(q(c, '.sheet')).toBeNull();
     click(byId(c, 'game-menu'));

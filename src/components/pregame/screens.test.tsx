@@ -208,7 +208,6 @@ describe('Settings', () => {
     const c = m.container;
     for (const id of [
       'settings-imposters-1',
-      'settings-clue-rounds-1',
       'settings-discussion-0',
       'settings-reveal-hold',
       'settings-reveal-lift',

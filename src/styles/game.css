@@ -1561,3 +1561,40 @@
     transition: none;
   }
 }
+
+/* Talk screen (spoken clues + discussion): optional timer and the two vote buttons. */
+.talk__timer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.talk__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+/* Verbal vote sheet: the option list scrolls inside the sheet on small phones / big tables. */
+.verbal-sheet {
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+}
+.verbal-sheet__hint {
+  margin-bottom: var(--space-3);
+}
+.verbal-sheet__opts {
+  overflow-y: auto;
+  min-height: 0;
+  margin-bottom: var(--space-4);
+  padding: 2px;
+}
+.verbal-sheet__nobody {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  font-size: 26px;
+  line-height: 1;
+}

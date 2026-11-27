@@ -3,7 +3,6 @@ import { useGameState } from '../game/store';
 import { useNav } from '../nav';
 import { useEffect } from 'react';
 import { RevealScreen } from './RevealScreen';
-import { CluesScreen } from './CluesScreen';
 import { DiscussionScreen } from './DiscussionScreen';
 import { VoteScreen } from './VoteScreen';
 import { GuessScreen } from './GuessScreen';
@@ -19,8 +18,6 @@ export function GameScreen() {
   switch (phase) {
     case 'reveal':
       return <RevealScreen />;
-    case 'clues':
-      return <CluesScreen />;
     case 'discussion':
       return <DiscussionScreen />;
     case 'vote':

@@ -68,20 +68,6 @@ export function SettingsScreen() {
               />
             </SettingRow>
 
-            <SettingRow className="anim-slide-up" label={t('settings.clueRounds')} hint={t('settings.clueRoundsHint')}>
-              <Segmented<1 | 2 | 3>
-                aria-label={t('settings.clueRounds')}
-                testId="settings-clue-rounds"
-                value={s.clueRounds}
-                options={[
-                  { value: 1, label: '1' },
-                  { value: 2, label: '2' },
-                  { value: 3, label: '3' },
-                ]}
-                onChange={(clueRounds) => patch({ clueRounds })}
-              />
-            </SettingRow>
-
             <SettingRow className="anim-slide-up srow--dense" label={t('settings.discussion')} hint={t('settings.discussionHint')}>
               <Segmented<number>
                 aria-label={t('settings.discussion')}

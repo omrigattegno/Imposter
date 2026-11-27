@@ -73,10 +73,6 @@ describe('messages', () => {
   });
 
   it('uses one Hebrew term per concept across screens', () => {
-    // The clue round: Settings, How to play and the Clues screen agree.
-    expect(game.he['clues.round']).toContain('סיבוב רמזים');
-    expect(pregame.he['settings.clueRounds']).toBe('סיבובי רמזים');
-    expect(pregame.he['howto.step3']).toContain('סיבובי רמזים');
     // The role card is "הקלף" in the reveal hints and in How to play.
     expect(game.he['reveal.liftHint']).toContain('הקלף');
     expect(pregame.he['howto.liftNote']).toContain('הקלף');

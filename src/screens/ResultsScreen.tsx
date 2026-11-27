@@ -116,7 +116,9 @@ export function ResultsScreen() {
         ? t('results.subCaughtWrongGuess')
         : t('results.subCaught')
       : outcome.tie
-        ? t('results.subTie')
+        ? outcome.verbal
+          ? t('results.subVerbalNobody')
+          : t('results.subTie')
         : outcome.imposterCaught
           ? t('results.subGuessed')
           : t('results.subWrongPlayer');
@@ -205,31 +207,37 @@ export function ResultsScreen() {
         <section className="card anim-slide-up anim-delay-1" aria-label={t('results.votes')}>
           <h3 className="card__title">{t('results.votes')}</h3>
           <p className="results__voted">
-            {outcome.tie || !outcome.votedOutId
-              ? t('results.tie')
-              : t('results.votedOut', { name: name(outcome.votedOutId) })}
+            {outcome.verbal
+              ? outcome.votedOutId
+                ? t('results.verbalOut', { name: name(outcome.votedOutId) })
+                : t('results.verbalNobody')
+              : outcome.tie || !outcome.votedOutId
+                ? t('results.tie')
+                : t('results.votedOut', { name: name(outcome.votedOutId) })}
           </p>
-          <ul className="tally">
-            {tally.map((row) => (
-              <li key={row.id} className={`tally__row ${row.id === outcome.votedOutId ? 'is-out' : ''}`.trim()}>
-                <span className="tally__face">
-                  <Avatar id={avatarOf(row.id)} size={32} mood={row.imposter ? 'sneaky' : 'idle'} />
-                </span>
-                <span className="tally__main">
-                  <span className="tally__name">
-                    {row.name}
-                    {row.imposter && <span className="badge badge--imposter">{t('results.imposterBadge')}</span>}
+          {!outcome.verbal && (
+            <ul className="tally">
+              {tally.map((row) => (
+                <li key={row.id} className={`tally__row ${row.id === outcome.votedOutId ? 'is-out' : ''}`.trim()}>
+                  <span className="tally__face">
+                    <Avatar id={avatarOf(row.id)} size={32} mood={row.imposter ? 'sneaky' : 'idle'} />
                   </span>
-                  <span className="tally__bar" aria-hidden="true">
-                    <i style={{ width: `${Math.round((row.n / maxVotes) * 100)}%` }} />
+                  <span className="tally__main">
+                    <span className="tally__name">
+                      {row.name}
+                      {row.imposter && <span className="badge badge--imposter">{t('results.imposterBadge')}</span>}
+                    </span>
+                    <span className="tally__bar" aria-hidden="true">
+                      <i style={{ width: `${Math.round((row.n / maxVotes) * 100)}%` }} />
+                    </span>
                   </span>
-                </span>
-                <span className="tally__count">
-                  {row.n === 1 ? t('results.voteCountOne') : t('results.voteCount', { n: row.n })}
-                </span>
-              </li>
-            ))}
-          </ul>
+                  <span className="tally__count">
+                    {row.n === 1 ? t('results.voteCountOne') : t('results.voteCount', { n: row.n })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section className="card results__wordcard anim-slide-up anim-delay-2" aria-label={t('results.secretWord')}>

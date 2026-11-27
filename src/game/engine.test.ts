@@ -13,7 +13,6 @@ import {
   clueOrder,
   createInitialState,
   currentRevealer,
-  currentSpeaker,
   currentVoter,
   DEFAULT_SETTINGS,
   drawWord,
@@ -101,18 +100,9 @@ function revealAll(state: GameState): GameState {
   return s;
 }
 
-function cluesAll(state: GameState): GameState {
-  let s = state;
-  const r = s.round!;
-  for (let i = 0; i < r.order.length * r.config.clueRounds; i++) s = reduce(s, { type: 'CLUE_NEXT' });
-  return s;
-}
-
 /** Drive a freshly started round to the vote phase. */
 function toVote(state: GameState): GameState {
-  let s = cluesAll(revealAll(state));
-  if (s.phase === 'discussion') s = reduce(s, { type: 'DISCUSSION_DONE' });
-  return s;
+  return reduce(revealAll(state), { type: 'DISCUSSION_DONE' });
 }
 
 function voteAll(state: GameState, pick: (voterId: string) => string): GameState {
@@ -292,8 +282,6 @@ describe('player actions in setup', () => {
     let s = start(withPlayers(5));
     phases.push(s); // reveal
     s = revealAll(s);
-    phases.push(s); // clues
-    s = cluesAll(s);
     phases.push(s); // discussion
     s = reduce(s, { type: 'DISCUSSION_DONE' });
     phases.push(s); // vote
@@ -301,7 +289,7 @@ describe('player actions in setup', () => {
     phases.push(s); // guess
     s = reduce(s, { type: 'SUBMIT_GUESS', guess: 'nope' });
     phases.push(s); // results
-    expect(phases.map((p) => p.phase)).toEqual(['reveal', 'clues', 'discussion', 'vote', 'guess', 'results']);
+    expect(phases.map((p) => p.phase)).toEqual(['reveal', 'discussion', 'vote', 'guess', 'results']);
 
     for (const st of phases) {
       expect(reduce(st, { type: 'ADD_PLAYER', id: 'z', name: 'Zed' })).toBe(st);
@@ -341,7 +329,7 @@ describe('canStart / effectiveImposterCount', () => {
 
 describe('START_ROUND', () => {
   it('freezes rules into round.config, snapshots order and records the used word', () => {
-    const s = start(withPlayers(5, { clueRounds: 3, discussionSeconds: 90, imposterGuess: false, penalty: 'dare' }));
+    const s = start(withPlayers(5, { discussionSeconds: 90, imposterGuess: false, penalty: 'dare' }));
     expect(s.phase).toBe('reveal');
     const r = s.round!;
     expect(r.number).toBe(1);
@@ -352,15 +340,12 @@ describe('START_ROUND', () => {
     expect(r.categoryId).toBe('food');
     expect(r.categoryName).toBe('Food');
     expect(r.config).toEqual({
-      clueRounds: 3,
       discussionSeconds: 90,
       imposterSeesCategory: true,
       imposterGuess: false,
       penalty: 'dare',
     });
     expect(r.revealIndex).toBe(0);
-    expect(r.clueRound).toBe(1);
-    expect(r.clueTurn).toBe(0);
     expect(r.voteIndex).toBe(0);
     expect(r.votes).toEqual({});
     expect(r.guess).toBeNull();
@@ -377,13 +362,13 @@ describe('START_ROUND', () => {
     expect(start(five, { starterId: 'ghost' })).toBe(five);
     const mid = start(five);
     expect(start(mid)).toBe(mid);
-    const clues = revealAll(mid);
-    expect(start(clues)).toBe(clues);
+    const talk = revealAll(mid);
+    expect(start(talk)).toBe(talk);
   });
 });
 
 describe('full round with 5 players', () => {
-  it('walks setup -> reveal x5 -> clues x(2x5) -> discussion -> vote x5 -> guess -> results', () => {
+  it('walks setup -> reveal x5 -> discussion -> vote x5 -> guess -> results', () => {
     let s = start(withPlayers(5)); // Imposter p3, starter p2
 
     // Reveal: the phone goes around in seating order.
@@ -393,23 +378,11 @@ describe('full round with 5 players', () => {
       expect(currentRevealer(s)!.id).toBe(pid(i + 1));
       s = reduce(s, { type: 'REVEAL_NEXT' });
     }
-    expect(s.phase).toBe('clues');
-    expect(currentRevealer(s)).toBeUndefined();
-
-    // Clues: order starts at the starter and goes around; clueRound increments.
-    const expectedOrder = ['p2', 'p3', 'p4', 'p5', 'p1'];
-    expect(clueOrder(s.round!)).toEqual(expectedOrder);
-    for (let round = 1; round <= 2; round++) {
-      for (let turn = 0; turn < 5; turn++) {
-        expect(s.phase).toBe('clues');
-        expect(s.round!.clueRound).toBe(round);
-        expect(s.round!.clueTurn).toBe(turn);
-        expect(currentSpeaker(s)!.id).toBe(expectedOrder[turn]);
-        s = reduce(s, { type: 'CLUE_NEXT' });
-      }
-    }
+    // Everyone has seen their role: straight to the talk screen (clues and discussion are spoken).
     expect(s.phase).toBe('discussion');
-    expect(currentSpeaker(s)).toBeUndefined();
+    expect(currentRevealer(s)).toBeUndefined();
+    // Clue order starts at the starter and goes around clockwise.
+    expect(clueOrder(s.round!)).toEqual(['p2', 'p3', 'p4', 'p5', 'p1']);
 
     s = reduce(s, { type: 'DISCUSSION_DONE' });
     expect(s.phase).toBe('vote');
@@ -456,15 +429,16 @@ describe('full round with 5 players', () => {
 
   it('phase actions are ignored in the wrong phase', () => {
     const reveal = start(withPlayers(5));
-    expect(reduce(reveal, { type: 'CLUE_NEXT' })).toBe(reveal);
+    expect(reduce(reveal, { type: 'REPORT_VOTE', votedOutId: 'p3' })).toBe(reveal);
     expect(reduce(reveal, { type: 'DISCUSSION_DONE' })).toBe(reveal);
     expect(reduce(reveal, { type: 'CAST_VOTE', voterId: 'p1', votedId: 'p2' })).toBe(reveal);
     expect(reduce(reveal, { type: 'SUBMIT_GUESS', guess: 'Pizza' })).toBe(reveal);
     expect(reduce(reveal, { type: 'EDIT_PLAYERS' })).toBe(reveal);
 
-    const clues = revealAll(reveal);
-    expect(reduce(clues, { type: 'REVEAL_NEXT' })).toBe(clues);
-    expect(reduce(clues, { type: 'DISCUSSION_DONE' })).toBe(clues);
+    const talk = revealAll(reveal);
+    expect(reduce(talk, { type: 'REVEAL_NEXT' })).toBe(talk);
+    expect(reduce(talk, { type: 'CAST_VOTE', voterId: 'p1', votedId: 'p2' })).toBe(talk);
+    expect(reduce(talk, { type: 'SUBMIT_GUESS', guess: 'Pizza' })).toBe(talk);
 
     const setup = withPlayers(5);
     expect(reduce(setup, { type: 'REVEAL_NEXT' })).toBe(setup);
@@ -533,8 +507,8 @@ describe('full round with 5 players', () => {
     expect(s.scores).toEqual({ p1: 1, p2: 1, p3: 0, p4: 1, p5: 1 });
   });
 
-  it('discussionSeconds=0 goes from clues straight to vote', () => {
-    const s = cluesAll(revealAll(start(withPlayers(5, { discussionSeconds: 0 }))));
+  it('discussionSeconds=0 still shows the talk screen, then the phone vote', () => {
+    const s = reduce(revealAll(start(withPlayers(5, { discussionSeconds: 0 }))), { type: 'DISCUSSION_DONE' });
     expect(s.phase).toBe('vote');
     expect(currentVoter(s)!.id).toBe('p1');
   });
@@ -542,10 +516,9 @@ describe('full round with 5 players', () => {
   it('DISCUSSION_START records the deadline once, only in the discussion phase', () => {
     const started = start(withPlayers(5));
     expect(started.round!.discussionEndsAt).toBeNull();
-    const clues = revealAll(started);
-    expect(reduce(clues, { type: 'DISCUSSION_START', endsAt: 1000 })).toBe(clues);
+    expect(reduce(started, { type: 'DISCUSSION_START', endsAt: 1000 })).toBe(started);
 
-    const discussion = cluesAll(clues);
+    const discussion = revealAll(started);
     expect(discussion.phase).toBe('discussion');
     expect(discussion.round!.discussionEndsAt).toBeNull();
     expect(reduce(discussion, { type: 'DISCUSSION_START', endsAt: Number.NaN })).toBe(discussion);
@@ -564,18 +537,15 @@ describe('full round with 5 players', () => {
     expect(next.round!.discussionEndsAt).toBeNull();
   });
 
-  it('clueRounds=1 needs exactly one pass around the table', () => {
-    let s = revealAll(start(withPlayers(5, { clueRounds: 1 })));
-    for (let i = 0; i < 4; i++) s = reduce(s, { type: 'CLUE_NEXT' });
-    expect(s.phase).toBe('clues');
-    s = reduce(s, { type: 'CLUE_NEXT' });
+  it('reaches the talk screen after the last reveal even with the discussion timer off', () => {
+    const s = revealAll(start(withPlayers(5, { discussionSeconds: 0 })));
     expect(s.phase).toBe('discussion');
+    expect(reduce(s, { type: 'DISCUSSION_DONE' }).phase).toBe('vote');
   });
 
   it('clueOrder wraps around from a starter at the end of the table', () => {
     const s = start(withPlayers(5), { starterId: 'p5' });
     expect(clueOrder(s.round!)).toEqual(['p5', 'p1', 'p2', 'p3', 'p4']);
-    expect(currentSpeaker(revealAll(s))!.id).toBe('p5');
   });
 });
 
@@ -584,22 +554,18 @@ describe('settings during a round', () => {
     let s = start(withPlayers(5));
     s = reduce(s, {
       type: 'UPDATE_SETTINGS',
-      patch: { clueRounds: 1, discussionSeconds: 0, imposterGuess: false, penalty: 'drink' },
+      patch: { discussionSeconds: 0, imposterGuess: false, penalty: 'drink' },
     });
-    expect(s.settings.clueRounds).toBe(1);
+    expect(s.settings.discussionSeconds).toBe(0);
     expect(s.round!.config).toEqual({
-      clueRounds: 2,
       discussionSeconds: 60,
       imposterSeesCategory: true,
       imposterGuess: true,
       penalty: 'off',
     });
 
-    // The running round still takes 2 x 5 clue turns and still has a discussion and a guess.
+    // The running round still has its timer and the Imposter's guess.
     s = revealAll(s);
-    for (let i = 0; i < 9; i++) s = reduce(s, { type: 'CLUE_NEXT' });
-    expect(s.phase).toBe('clues');
-    s = reduce(s, { type: 'CLUE_NEXT' });
     expect(s.phase).toBe('discussion');
     s = reduce(s, { type: 'DISCUSSION_DONE' });
     s = voteAll(s, allFor('p3', 'p1'));
@@ -611,13 +577,12 @@ describe('settings during a round', () => {
     s = start(s, { word: { ...WORD, word: 'Sushi' } });
     expect(s.phase).toBe('reveal');
     expect(s.round!.config).toEqual({
-      clueRounds: 1,
       discussionSeconds: 0,
       imposterSeesCategory: true,
       imposterGuess: false,
       penalty: 'drink',
     });
-    s = cluesAll(revealAll(s));
+    s = toVote(s);
     expect(s.phase).toBe('vote');
     s = voteAll(s, allFor('p3', 'p1'));
     expect(s.phase).toBe('results');
@@ -630,7 +595,7 @@ describe('settings during a round', () => {
     expect(sanitizeSettings({ ...base, discussionSeconds: 500 }).discussionSeconds).toBe(180);
     expect(sanitizeSettings({ ...base, discussionSeconds: 0 }).discussionSeconds).toBe(0);
     expect(sanitizeSettings({ ...base, discussionSeconds: 45.4 }).discussionSeconds).toBe(45);
-    expect(sanitizeSettings({ ...base, clueRounds: 7 as unknown as 2 }).clueRounds).toBe(2);
+    expect('clueRounds' in sanitizeSettings({ ...base, clueRounds: 2 } as typeof base)).toBe(false);
     expect(sanitizeSettings({ ...base, imposterCount: 3 as unknown as 2 }).imposterCount).toBe(1);
     expect(sanitizeSettings({ ...base, language: 'fr' as unknown as 'en' }).language).toBe('en');
     expect(sanitizeSettings({ ...base, categoryId: '' }).categoryId).toBe(RANDOM_CATEGORY);
@@ -692,7 +657,7 @@ describe('across rounds', () => {
   });
 
   it('END_GAME clears scores, history and usedWords but keeps players and settings', () => {
-    let s = playRound(withPlayers(5, { clueRounds: 3 }), {}, allFor('p1', 'p2'));
+    let s = playRound(withPlayers(5, { discussionSeconds: 90 }), {}, allFor('p1', 'p2'));
     s = reduce(s, { type: 'END_GAME' });
     expect(s.phase).toBe('setup');
     expect(s.round).toBeNull();
@@ -700,7 +665,7 @@ describe('across rounds', () => {
     expect(s.history).toEqual([]);
     expect(s.usedWords).toEqual([]);
     expect(s.players.map((p) => p.id)).toEqual(FIVE);
-    expect(s.settings.clueRounds).toBe(3);
+    expect(s.settings.discussionSeconds).toBe(90);
     // A fresh game starts at round 1 again.
     expect(start(s).round!.number).toBe(1);
   });
@@ -738,7 +703,7 @@ describe('across rounds', () => {
   });
 
   it('LOAD and upgradeState fill in fields older snapshots lack', () => {
-    const complete = cluesAll(revealAll(start(withPlayers(5))));
+    const complete = revealAll(start(withPlayers(5)));
     expect(upgradeState(complete)).toBe(complete);
 
     const { discussionEndsAt: _d, ...oldRound } = complete.round!;
@@ -1219,13 +1184,13 @@ describe('isGameState', () => {
     const roundTrip = (s: GameState) => JSON.parse(JSON.stringify(s)) as Record<string, unknown>;
     let s = start(withPlayers(5));
     const seen: string[] = [];
-    for (const step of [revealAll, cluesAll, (x: GameState) => reduce(x, { type: 'DISCUSSION_DONE' }), (x: GameState) => voteAll(x, allFor('p3', 'p1')), (x: GameState) => reduce(x, { type: 'SUBMIT_GUESS', guess: 'x' })]) {
+    for (const step of [revealAll, (x: GameState) => reduce(x, { type: 'DISCUSSION_DONE' }), (x: GameState) => voteAll(x, allFor('p3', 'p1')), (x: GameState) => reduce(x, { type: 'SUBMIT_GUESS', guess: 'x' })]) {
       expect(isGameState(roundTrip(s))).toBe(true);
       seen.push(s.phase);
       s = step(s);
     }
     expect(s.phase).toBe('results');
-    expect(seen).toEqual(['reveal', 'clues', 'discussion', 'vote', 'guess']);
+    expect(seen).toEqual(['reveal', 'discussion', 'vote', 'guess']);
     expect(isGameState(roundTrip(s))).toBe(true);
 
     const legacy = roundTrip(s);
@@ -1274,7 +1239,6 @@ describe('isGameState', () => {
       withRound({ revealIndex: 5 }),
       withRound({ revealIndex: -1 }),
       withRound({ revealIndex: 1.5 }),
-      withRound({ clueTurn: 5 }),
       withRound({ voteIndex: 'x' }),
       withRound({ imposterIds: [] }),
       withRound({ imposterIds: ['ghost'] }),
@@ -1324,5 +1288,65 @@ describe('word language', () => {
     expect(sanitizeSettings({ ...DEFAULT_SETTINGS, wordLanguage: 'fr' as unknown as 'he' }).wordLanguage).toBe('auto');
     expect(sanitizeSettings({ ...DEFAULT_SETTINGS, wordLanguage: undefined as unknown as 'he' }).wordLanguage).toBe('auto');
     expect(sanitizeSettings({ ...DEFAULT_SETTINGS, wordLanguage: 'he' }).wordLanguage).toBe('he');
+  });
+});
+
+describe('verbal vote (REPORT_VOTE)', () => {
+  const talk = () => revealAll(start(withPlayers(5))); // Imposter p3
+
+  it('reporting the Imposter goes to the guess, then results without a tally', () => {
+    let s = reduce(talk(), { type: 'REPORT_VOTE', votedOutId: 'p3' });
+    expect(s.phase).toBe('guess');
+    expect(guessingImposter(s)!.id).toBe('p3');
+    s = reduce(s, { type: 'SUBMIT_GUESS', guess: 'nope' });
+    expect(s.phase).toBe('results');
+    const o = s.round!.outcome!;
+    expect(o).toMatchObject({ verbal: true, votedOutId: 'p3', tie: false, imposterCaught: true, guessCorrect: false, winner: 'table' });
+    expect(o.tally).toEqual({});
+    expect(s.scores).toEqual({ p1: POINTS_TABLE_WIN, p2: POINTS_TABLE_WIN, p3: 0, p4: POINTS_TABLE_WIN, p5: POINTS_TABLE_WIN });
+  });
+
+  it('a correct guess after a verbal catch still wins for the Imposter', () => {
+    let s = reduce(talk(), { type: 'REPORT_VOTE', votedOutId: 'p3' });
+    s = reduce(s, { type: 'SUBMIT_GUESS', guess: 'pizza' });
+    expect(s.round!.outcome).toMatchObject({ verbal: true, guessCorrect: true, winner: 'imposter' });
+    expect(s.scores.p3).toBe(POINTS_IMPOSTER_GUESSES);
+  });
+
+  it('reporting the wrong player or nobody lets the Imposter win', () => {
+    const wrong = reduce(talk(), { type: 'REPORT_VOTE', votedOutId: 'p1' });
+    expect(wrong.phase).toBe('results');
+    expect(wrong.round!.outcome).toMatchObject({ verbal: true, votedOutId: 'p1', imposterCaught: false, winner: 'imposter' });
+    expect(wrong.scores.p3).toBe(POINTS_IMPOSTER_SURVIVES);
+    const nobody = reduce(talk(), { type: 'REPORT_VOTE', votedOutId: null });
+    expect(nobody.phase).toBe('results');
+    expect(nobody.round!.outcome).toMatchObject({ verbal: true, votedOutId: null, tie: true, winner: 'imposter' });
+  });
+
+  it('works from the vote phase too (abandons a started phone vote) and ignores unknown ids', () => {
+    let s = reduce(talk(), { type: 'DISCUSSION_DONE' });
+    s = reduce(s, { type: 'CAST_VOTE', voterId: 'p1', votedId: 'p2' });
+    const bad = reduce(s, { type: 'REPORT_VOTE', votedOutId: 'ghost' });
+    expect(bad).toBe(s);
+    s = reduce(s, { type: 'REPORT_VOTE', votedOutId: 'p1' });
+    expect(s.phase).toBe('results');
+    expect(s.round!.votes).toEqual({});
+  });
+
+  it('with guessing off a verbal catch goes straight to results', () => {
+    const s = reduce(revealAll(start(withPlayers(5, { imposterGuess: false }))), { type: 'REPORT_VOTE', votedOutId: 'p3' });
+    expect(s.phase).toBe('results');
+    expect(s.round!.outcome!.winner).toBe('table');
+  });
+});
+
+describe('older snapshots', () => {
+  it("a round saved in the removed 'clues' phase resumes on the talk screen", () => {
+    const talk = revealAll(start(withPlayers(5)));
+    const old = { ...talk, phase: 'clues', round: { ...talk.round!, clueRound: 1, clueTurn: 2 } } as unknown;
+    expect(isGameState(old)).toBe(true);
+    const loaded = reduce(createInitialState(), { type: 'LOAD', state: old as GameState });
+    expect(loaded.phase).toBe('discussion');
+    expect(reduce(loaded, { type: 'DISCUSSION_DONE' }).phase).toBe('vote');
   });
 });

@@ -18,7 +18,7 @@ export const CUSTOM_PACK_PREFIX = 'custom-';
 export type Phase =
   | 'setup'
   | 'reveal'
-  | 'clues'
+  /** Clues and discussion happen out loud; this screen shows who starts and how to vote. */
   | 'discussion'
   | 'vote'
   | 'guess'
@@ -32,8 +32,7 @@ export interface Settings {
   /** Category id or RANDOM_CATEGORY. */
   categoryId: string;
   imposterCount: 1 | 2;
-  clueRounds: 1 | 2 | 3;
-  /** Seconds of discussion; 0 = timer off (go straight to the vote). */
+  /** Seconds of the optional discussion timer; 0 = no timer. */
   discussionSeconds: number;
   imposterSeesCategory: boolean;
   imposterGuess: boolean;
@@ -73,7 +72,6 @@ export interface WordPack {
 
 /** Rule values frozen at round start so settings changes apply from the next round. */
 export interface RoundConfig {
-  clueRounds: 1 | 2 | 3;
   discussionSeconds: number;
   imposterSeesCategory: boolean;
   imposterGuess: boolean;
@@ -89,6 +87,8 @@ export interface RoundOutcome {
   votedOutId: string | null;
   tie: boolean;
   imposterCaught: boolean;
+  /** True when the table voted out loud and the host reported the result (no per-vote tally). */
+  verbal?: boolean;
   /** null when no guess was made (not caught, or guessing disabled). */
   guessCorrect: boolean | null;
   winner: Winner;
@@ -108,10 +108,6 @@ export interface RoundState {
   config: RoundConfig;
   /** Index into `order` of the player currently revealing. */
   revealIndex: number;
-  /** 1-based clue round counter. */
-  clueRound: number;
-  /** 0-based turn offset from the starter within the current clue round. */
-  clueTurn: number;
   /** Index into `order` of the player currently voting. */
   voteIndex: number;
   /** voterId -> votedId */
@@ -120,7 +116,7 @@ export interface RoundState {
   guess: string | null;
   outcome: RoundOutcome | null;
   /**
-   * Epoch ms at which the discussion timer ends; null until the Discussion screen opens
+   * Epoch ms at which the optional discussion timer ends; null until someone starts it
    * (DISCUSSION_START). Persisted so a reload mid-discussion resumes the countdown.
    */
   discussionEndsAt: number | null;
@@ -170,10 +166,11 @@ export type Action =
       starterId: string;
     }
   | { type: 'REVEAL_NEXT' }
-  | { type: 'CLUE_NEXT' }
   /** Sets `round.discussionEndsAt` once (ignored unless phase is 'discussion' and it is still null). */
   | { type: 'DISCUSSION_START'; endsAt: number }
   | { type: 'DISCUSSION_DONE' }
+  /** The table voted out loud: the host reports who was voted out (null = nobody / a tie). */
+  | { type: 'REPORT_VOTE'; votedOutId: string | null }
   | { type: 'CAST_VOTE'; voterId: string; votedId: string }
   | { type: 'SUBMIT_GUESS'; guess: string }
   | { type: 'EDIT_PLAYERS' }

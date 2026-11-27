@@ -63,7 +63,7 @@ afterAll(() => {
 });
 
 function sampleState(): GameState {
-  let s = createInitialState({ language: 'he', clueRounds: 3, discussionSeconds: 90 });
+  let s = createInitialState({ language: 'he', discussionSeconds: 90 });
   for (const [id, name] of [
     ['a', 'Dana'],
     ['b', 'Yossi'],
@@ -131,7 +131,7 @@ describe('saveSnapshot / loadSnapshot', () => {
     };
     fake.setItem(STORAGE_KEY_STATE, JSON.stringify(stored));
     const loaded = loadSnapshot()!;
-    expect(loaded.settings).toEqual({ ...DEFAULT_SETTINGS, language: 'he', discussionSeconds: 180, clueRounds: 2 });
+    expect(loaded.settings).toEqual({ ...DEFAULT_SETTINGS, language: 'he', discussionSeconds: 180 });
   });
 
   it('fills in fields that snapshots written before them lack', () => {

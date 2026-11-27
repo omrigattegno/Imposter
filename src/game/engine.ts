@@ -1,8 +1,12 @@
 /**
  * Pure game state machine.
  *
- *   setup -> reveal (x players) -> clues (x rounds x players) -> discussion -> vote (x players)
+ *   setup -> reveal (x players) -> discussion -> vote (x players) | REPORT_VOTE
  *         -> [guess] -> results -> (START_ROUND again | EDIT_PLAYERS | END_GAME)
+ *
+ * Clues and the discussion are spoken; the discussion phase only shows who starts (going clockwise),
+ * an optional timer, and the two ways to vote: privately on the phone, or out loud with the host
+ * reporting who was voted out.
  *
  * `reduce` is deterministic; all randomness happens in `prepareRound` which
  * builds a START_ROUND action from an injected rng and the word packs.
@@ -41,7 +45,6 @@ export const DEFAULT_SETTINGS: Settings = {
   wordLanguage: 'auto',
   categoryId: RANDOM_CATEGORY,
   imposterCount: 1,
-  clueRounds: 2,
   discussionSeconds: 60,
   imposterSeesCategory: true,
   imposterGuess: true,
@@ -72,6 +75,8 @@ export function createInitialState(settings: Partial<Settings> = {}): GameState 
 export function upgradeState(state: GameState): GameState {
   let s = state;
   if (s.round && s.round.discussionEndsAt === undefined) s = { ...s, round: { ...s.round, discussionEndsAt: null } };
+  // Builds before the spoken-clues flow had a 'clues' phase between reveal and discussion.
+  if ((s.phase as string) === 'clues') s = { ...s, phase: 'discussion' };
   if (s.benched === undefined) s = { ...s, benched: [] };
   return s;
 }
@@ -308,12 +313,6 @@ export function clueOrder(round: RoundState): string[] {
   return Array.from({ length: n }, (_, i) => round.order[(start + i) % n]);
 }
 
-export function currentSpeaker(state: GameState): Player | undefined {
-  const r = state.round;
-  if (!r || state.phase !== 'clues') return undefined;
-  return playerById(state, clueOrder(r)[r.clueTurn]);
-}
-
 export function currentVoter(state: GameState): Player | undefined {
   const r = state.round;
   if (!r || state.phase !== 'vote') return undefined;
@@ -362,8 +361,16 @@ export function tallyVotes(votes: Record<string, string>): { tally: Record<strin
   return { tally, top: tie ? null : top, tie };
 }
 
-function computeOutcome(round: RoundState, guessCorrect: boolean | null): RoundOutcome {
-  const { tally, top, tie } = tallyVotes(round.votes);
+interface VoteResult {
+  tally: Record<string, number>;
+  /** The voted-out player, or null when nobody was (a tie, or "nobody" reported). */
+  top: string | null;
+  tie: boolean;
+  verbal: boolean;
+}
+
+function computeOutcome(round: RoundState, vote: VoteResult, guessCorrect: boolean | null): RoundOutcome {
+  const { tally, top, tie, verbal } = vote;
   const imposterCaught = top !== null && round.imposterIds.includes(top);
   const winner: RoundOutcome['winner'] = !imposterCaught ? 'imposter' : guessCorrect ? 'imposter' : 'table';
   const points: Record<string, number> = {};
@@ -373,7 +380,16 @@ function computeOutcome(round: RoundState, guessCorrect: boolean | null): RoundO
     else if (!imposterCaught) points[id] = imp ? POINTS_IMPOSTER_SURVIVES : 0;
     else points[id] = imp ? POINTS_IMPOSTER_GUESSES : 0;
   }
-  return { tally, votedOutId: top, tie, imposterCaught, guessCorrect, winner, points };
+  return { tally, votedOutId: top, tie, ...(verbal ? { verbal: true } : {}), imposterCaught, guessCorrect, winner, points };
+}
+
+/** After the vote: a caught Imposter guesses first (when allowed), otherwise straight to results. */
+function finishVote(state: GameState, round: RoundState, vote: VoteResult): GameState {
+  const caught = vote.top !== null && round.imposterIds.includes(vote.top);
+  if (caught && round.config.imposterGuess) {
+    return { ...state, phase: 'guess', round: { ...round, outcome: computeOutcome(round, vote, null) } };
+  }
+  return applyOutcome(state, round, computeOutcome(round, vote, null));
 }
 
 function applyOutcome(state: GameState, round: RoundState, outcome: RoundOutcome): GameState {
@@ -498,15 +514,12 @@ export function reduce(state: GameState, action: Action): GameState {
         imposterIds: action.imposterIds,
         starterId: action.starterId,
         config: {
-          clueRounds: s.clueRounds,
           discussionSeconds: s.discussionSeconds,
           imposterSeesCategory: s.imposterSeesCategory,
           imposterGuess: s.imposterGuess,
           penalty: s.penalty,
         },
         revealIndex: 0,
-        clueRound: 1,
-        clueTurn: 0,
         voteIndex: 0,
         votes: {},
         guess: null,
@@ -527,18 +540,8 @@ export function reduce(state: GameState, action: Action): GameState {
       const r = state.round;
       if (!r || state.phase !== 'reveal') return state;
       const next = r.revealIndex + 1;
-      if (next >= r.order.length) return { ...state, phase: 'clues', round: { ...r, revealIndex: r.order.length - 1 } };
+      if (next >= r.order.length) return { ...state, phase: 'discussion', round: { ...r, revealIndex: r.order.length - 1 } };
       return { ...state, round: { ...r, revealIndex: next } };
-    }
-
-    case 'CLUE_NEXT': {
-      const r = state.round;
-      if (!r || state.phase !== 'clues') return state;
-      const n = r.order.length;
-      if (r.clueTurn + 1 < n) return { ...state, round: { ...r, clueTurn: r.clueTurn + 1 } };
-      if (r.clueRound < r.config.clueRounds) return { ...state, round: { ...r, clueRound: r.clueRound + 1, clueTurn: 0 } };
-      const nextPhase = r.config.discussionSeconds > 0 ? 'discussion' : 'vote';
-      return { ...state, phase: nextPhase };
     }
 
     case 'DISCUSSION_START': {
@@ -564,20 +567,27 @@ export function reduce(state: GameState, action: Action): GameState {
       if (next < r.order.length) return { ...state, round: { ...r, votes, voteIndex: next } };
       // Everyone has voted.
       const withVotes: RoundState = { ...r, votes, voteIndex: r.order.length - 1 };
-      const { top } = tallyVotes(votes);
-      const caught = top !== null && r.imposterIds.includes(top);
-      if (caught && r.config.imposterGuess) {
-        const pending = computeOutcome(withVotes, null);
-        return { ...state, phase: 'guess', round: { ...withVotes, outcome: pending } };
-      }
-      return applyOutcome(state, withVotes, computeOutcome(withVotes, null));
+      return finishVote(state, withVotes, { ...tallyVotes(votes), verbal: false });
+    }
+
+    case 'REPORT_VOTE': {
+      // Allowed instead of the phone vote, or to abandon a phone vote that was started.
+      const r = state.round;
+      if (!r || (state.phase !== 'discussion' && state.phase !== 'vote')) return state;
+      const top = action.votedOutId;
+      if (top !== null && !r.order.includes(top)) return state;
+      const reported: RoundState = { ...r, votes: {}, voteIndex: 0 };
+      return finishVote(state, reported, { tally: {}, top, tie: top === null, verbal: true });
     }
 
     case 'SUBMIT_GUESS': {
       const r = state.round;
       if (!r || state.phase !== 'guess') return state;
       const correct = guessMatches(action.guess, r.word);
-      return applyOutcome(state, { ...r, guess: action.guess }, computeOutcome(r, correct));
+      const p = r.outcome;
+      if (!p) return state;
+      const vote: VoteResult = { tally: p.tally, top: p.votedOutId, tie: p.tie, verbal: !!p.verbal };
+      return applyOutcome(state, { ...r, guess: action.guess }, computeOutcome(r, vote, correct));
     }
 
     case 'EDIT_PLAYERS': {
@@ -610,7 +620,6 @@ export function sanitizeSettings(s: Settings): Settings {
     wordLanguage: s.wordLanguage === 'he' || s.wordLanguage === 'en' ? s.wordLanguage : 'auto',
     categoryId: s.categoryId || RANDOM_CATEGORY,
     imposterCount: s.imposterCount === 2 ? 2 : 1,
-    clueRounds: s.clueRounds === 1 || s.clueRounds === 3 ? s.clueRounds : 2,
     discussionSeconds: discussion,
     imposterSeesCategory: !!s.imposterSeesCategory,
     imposterGuess: !!s.imposterGuess,
@@ -637,7 +646,6 @@ function isRoundState(x: unknown, phase: Phase): boolean {
     !!r.config &&
     typeof r.config === 'object' &&
     index(r.revealIndex) &&
-    index(r.clueTurn) &&
     index(r.voteIndex) &&
     Array.isArray(r.imposterIds) &&
     r.imposterIds.length > 0 &&
@@ -655,6 +663,7 @@ function isRoundState(x: unknown, phase: Phase): boolean {
 export function isGameState(x: unknown): x is GameState {
   if (!x || typeof x !== 'object') return false;
   const s = x as Partial<GameState>;
+  // 'clues' is accepted from older snapshots; upgradeState moves it on to 'discussion'.
   const phases: string[] = ['setup', 'reveal', 'clues', 'discussion', 'vote', 'guess', 'results'];
   return (
     s.version === 1 &&

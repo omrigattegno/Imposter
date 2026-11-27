@@ -1,21 +1,25 @@
 /**
- * Discussion timer: a big m:ss countdown derived from an end timestamp (never a decrementing
- * counter) inside a progress ring, the whole table's avatars thinking around it (the ring pulses
- * through the last DISCUSSION_BEEP_AT_SECONDS), one beep + vibration at that mark, an end beep at zero.
- * The screen never advances by itself: "Vote now" is available throughout and becomes the primary
- * "Vote" button once time is up (DISCUSSION_DONE). The deadline lives in the round
- * (round.discussionEndsAt, set once by DISCUSSION_START on the first mount) so a reload, a remount or
- * another window resumes the countdown instead of restarting it.
+ * Talk screen, right after everyone has seen their role. Clues and the discussion happen out loud:
+ * the screen shows who starts (going clockwise, with the turn order), an optional discussion timer the
+ * table can start, and the two ways to vote: privately on the phone (DISCUSSION_DONE -> vote phase), or
+ * out loud, with the host reporting who was voted out (REPORT_VOTE from VerbalVoteSheet).
+ *
+ * The timer's deadline lives in the round (round.discussionEndsAt, set once by DISCUSSION_START when
+ * someone taps "Start timer") so a reload, a remount or another window resumes the countdown.
  */
 import { useEffect, useRef, useState } from 'react';
+import { Avatar } from '../avatars';
 import { Button } from '../components/Button';
 import { GameMenu } from '../components/GameMenu';
 import { TopBar } from '../components/TopBar';
-import { AvatarRing } from '../components/game/AvatarRing';
 import { useAvatars } from '../components/game/avatarOf';
 import { Ring } from '../components/game/Ring';
+import { SpeechBubble } from '../components/game/SpeechBubble';
+import { TurnOrder, type TurnOrderItem } from '../components/game/TurnOrder';
+import { VerbalVoteSheet } from '../components/game/VerbalVoteSheet';
 import { formatClock, useCountdown } from '../components/game/useCountdown';
 import { DISCUSSION_BEEP_AT_SECONDS } from '../game/constants';
+import { clueOrder, playerById, playerName } from '../game/engine';
 import { useGame } from '../game/store';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useT } from '../i18n';
@@ -26,26 +30,112 @@ export function DiscussionScreen() {
   const t = useT();
   const { state, dispatch } = useGame();
   const avatarOf = useAvatars();
-  const round = state.round;
-  const totalSeconds = Math.max(1, round?.config.discussionSeconds ?? 60);
-  const totalMs = totalSeconds * 1000;
-
-  // Until DISCUSSION_START lands (one render) the countdown runs on the same deadline we dispatch,
-  // so the clock does not jump; afterwards the persisted deadline is the only source.
-  const [fallbackEndAt] = useState(() => Date.now() + totalMs);
-  const endAt = round?.discussionEndsAt ?? fallbackEndAt;
-  const remaining = useCountdown(endAt, 200);
-  // Absorbs the second tap of a double tap on Clues' "Start discussion", which sits where "Vote now" is.
+  // Absorbs the second tap of a double tap on the last "Got it, pass", which sits where "Vote" is.
   const [guarded] = useTapGuard();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const round = state.round;
+  if (!round) return null;
 
-  useEffect(() => {
-    // The reducer ignores it unless the phase is 'discussion' and no deadline is set yet, so
-    // StrictMode's double effect and remounts keep the first deadline.
-    if (round && round.discussionEndsAt === null) dispatch({ type: 'DISCUSSION_START', endsAt: fallbackEndAt });
-  }, [round, dispatch, fallbackEndAt]);
+  const starter = playerById(state, round.starterId);
+  const order = clueOrder(round);
+  const items: TurnOrderItem[] = order.map((id, i) => ({
+    id,
+    name: playerName(state, id),
+    avatar: avatarOf(id),
+    status: i === 0 ? 'current' : 'todo',
+  }));
+  const timerSeconds = round.config.discussionSeconds;
 
-  const warnedRef = useRef(false);
-  const endedRef = useRef(false);
+  const onVotePhone = () => {
+    unlockAudio();
+    dispatch({ type: 'DISCUSSION_DONE' });
+  };
+
+  return (
+    <main className="screen discussion-screen anim-screen-enter" data-testid="discussion-screen">
+      <TopBar title={t('common.round', { n: round.number })} trailing={<GameMenu />} />
+
+      <div className="game-stack">
+        <section className="clues__stage" aria-live="polite">
+          <div className="clues__scene">
+            <SpeechBubble className="clues__bubble">{t('talk.hint')}</SpeechBubble>
+            <div className="clues__avatar anim-pop-in">
+              <Avatar id={avatarOf(round.starterId)} size={120} mood="happy" animate="bob" />
+            </div>
+          </div>
+          <div className="clues__speaker-label">{t('talk.starts')}</div>
+          <h2 className="clues__speaker-name" data-testid="talk-starter">
+            {starter?.name ?? ''}
+          </h2>
+        </section>
+
+        <TurnOrder items={items} />
+
+        {timerSeconds > 0 && <DiscussionTimer seconds={timerSeconds} />}
+
+        <div className="game-actions talk__actions">
+          <Button
+            variant="primary"
+            size="xl"
+            block
+            className={guarded ? 'is-guarded' : ''}
+            disabled={guarded}
+            data-testid="discussion-vote"
+            onClick={onVotePhone}
+          >
+            {t('talk.votePhone')}
+          </Button>
+          <Button
+            variant="secondary"
+            size="l"
+            block
+            className={guarded ? 'is-guarded' : ''}
+            disabled={guarded}
+            data-testid="discussion-verbal"
+            onClick={() => setSheetOpen(true)}
+          >
+            {t('talk.voteVerbal')}
+          </Button>
+        </div>
+      </div>
+
+      <VerbalVoteSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
+    </main>
+  );
+}
+
+/** Optional timer: idle until someone taps Start; then a ring countdown with the 10 s beep and end beep. */
+function DiscussionTimer({ seconds }: { seconds: number }) {
+  const t = useT();
+  const { state, dispatch } = useGame();
+  const endsAt = state.round?.discussionEndsAt ?? null;
+  const totalMs = seconds * 1000;
+
+  if (endsAt === null) {
+    return (
+      <div className="talk__timer">
+        <Button
+          variant="ghost"
+          data-testid="discussion-timer-start"
+          onClick={() => {
+            unlockAudio();
+            dispatch({ type: 'DISCUSSION_START', endsAt: Date.now() + totalMs });
+          }}
+        >
+          {t('talk.startTimer', { time: formatClock(seconds) })}
+        </Button>
+      </div>
+    );
+  }
+  return <RunningTimer endsAt={endsAt} totalMs={totalMs} />;
+}
+
+function RunningTimer({ endsAt, totalMs }: { endsAt: number; totalMs: number }) {
+  const t = useT();
+  const remaining = useCountdown(endsAt, 200);
+  // A timer that already ran out before this mount (reload, remount) must not beep again.
+  const warnedRef = useRef(remaining <= DISCUSSION_BEEP_AT_SECONDS * 1000);
+  const endedRef = useRef(remaining <= 0);
   useEffect(() => {
     if (!warnedRef.current && remaining > 0 && remaining <= DISCUSSION_BEEP_AT_SECONDS * 1000) {
       warnedRef.current = true;
@@ -59,75 +149,29 @@ export function DiscussionScreen() {
     }
   }, [remaining]);
 
-  if (!round) return null;
-
   const done = remaining <= 0;
-  const seconds = Math.ceil(remaining / 1000);
-  const clock = formatClock(seconds);
-  const lastSeconds = !done && seconds <= DISCUSSION_BEEP_AT_SECONDS;
-  const seats = round.order.map((id) => ({ id, avatar: avatarOf(id) }));
-
-  const onVote = () => {
-    unlockAudio();
-    dispatch({ type: 'DISCUSSION_DONE' });
-  };
-
+  const secondsLeft = Math.ceil(remaining / 1000);
+  const clock = formatClock(secondsLeft);
+  const lastSeconds = !done && secondsLeft <= DISCUSSION_BEEP_AT_SECONDS;
   return (
-    <main className="screen discussion-screen anim-screen-enter" data-testid="discussion-screen">
-      <TopBar title={t('common.round', { n: round.number })} trailing={<GameMenu />} />
-
-      <section className="discussion">
-        <h2 className="pass__label">{t('discussion.title')}</h2>
-        <AvatarRing seats={seats} mood={done ? 'shocked' : 'think'} size={48} radius={122} className="discussion__table">
-          <Ring
-            fraction={remaining / totalMs}
-            size={172}
-            stroke={12}
-            danger={seconds <= DISCUSSION_BEEP_AT_SECONDS}
-            className={`discussion__ring ${done ? 'is-done' : ''} ${lastSeconds ? 'anim-pulse' : ''}`.trim()}
-            ariaLabel={done ? t('discussion.timeUp') : t('discussion.remaining', { time: clock })}
-          >
-            <span className="tabular" aria-hidden="true" data-testid="discussion-clock">
-              {clock}
-            </span>
-          </Ring>
-        </AvatarRing>
-        {done ? (
-          <p className="discussion__timeup" role="status">
-            {t('discussion.timeUp')}
-          </p>
-        ) : (
-          <p className="discussion__hint">{t('discussion.hint')}</p>
-        )}
-      </section>
-
-      <div className="game-actions">
-        {done ? (
-          <Button
-            variant="primary"
-            size="xl"
-            block
-            className={guarded ? 'is-guarded' : ''}
-            disabled={guarded}
-            data-testid="discussion-vote"
-            onClick={onVote}
-          >
-            {t('discussion.vote')}
-          </Button>
-        ) : (
-          <Button
-            variant="secondary"
-            size="l"
-            block
-            className={guarded ? 'is-guarded' : ''}
-            disabled={guarded}
-            data-testid="discussion-vote"
-            onClick={onVote}
-          >
-            {t('discussion.voteNow')}
-          </Button>
-        )}
-      </div>
-    </main>
+    <div className="talk__timer">
+      <Ring
+        fraction={remaining / totalMs}
+        size={112}
+        stroke={9}
+        danger={secondsLeft <= DISCUSSION_BEEP_AT_SECONDS}
+        className={`discussion__ring ${done ? 'is-done' : ''} ${lastSeconds ? 'anim-pulse' : ''}`.trim()}
+        ariaLabel={done ? t('discussion.timeUp') : t('discussion.remaining', { time: clock })}
+      >
+        <span className="tabular" aria-hidden="true" data-testid="discussion-clock">
+          {clock}
+        </span>
+      </Ring>
+      {done && (
+        <p className="discussion__timeup" role="status">
+          {t('discussion.timeUp')}
+        </p>
+      )}
+    </div>
   );
 }
