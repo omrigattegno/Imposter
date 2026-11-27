@@ -2,9 +2,11 @@
 
 A pass-the-phone party game for 4–10 people around a table. One phone, no cards, no second device,
 no account. The app draws a secret word and secretly makes one player the Imposter; everyone lifts the
-phone toward their face to see their role privately, gives one-word clues, discusses, votes in private,
-and the Imposter gets a last guess if caught. Hebrew and English (the word language can differ from the app language), playable
-fully offline as an installable PWA.
+phone toward their face to see their role privately and passes it on clockwise. Clues and the discussion
+then happen out loud: the talk screen shows who starts, the clockwise turn order and an optional discussion
+timer. The table votes in private on the phone, or votes out loud and the host taps who was voted out (or
+nobody), and the Imposter gets a last guess if caught. Hebrew and English (the word language can differ
+from the app language), playable fully offline as an installable PWA.
 
 The product brief is in [`BRIEF.md`](BRIEF.md); the module contract and state machine are in
 [`ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -59,11 +61,21 @@ PWDEBUG=1 npm run test:e2e           # inspector
 npm run test:e2e:screenshots         # review captures -> ./screenshots/*.png (gitignored)
 ```
 
-The specs: `round-hold.spec.ts` (a whole round with the hold button, resume after a reload, next round),
-`round-lift.spec.ts` (the same round driven by synthetic `deviceorientation` events), `hebrew.spec.ts`
-(RTL, Hebrew UI and card), `avatars.spec.ts` (one character per Setup row, the picker swap, avatars on
-the ballot, the Imposter unmasked on Results, the Sound effects switch) and `offline.spec.ts` (the shell loads with the network cut once the service
-worker is installed). Selectors are `data-testid` attributes on the screens, so the same helpers
+The specs: `round-hold.spec.ts` (a whole round with the hold button: reveal, the talk screen and its
+optional timer, which only runs once started and keeps its deadline across a reload, the phone vote, resume
+after a reload, next round; the timer Off in Settings; the two-finger ballot), `round-lift.spec.ts` (the
+same round driven by synthetic `deviceorientation` events), `talk.spec.ts` (votes held out loud: naming the
+Imposter goes through the Guess screen to Results that say the table voted out loud and show no tally,
+"Nobody / a tie" and a wrong player let the Imposter win; the timer running out; a snapshot from the old
+clue phase resuming on the talk screen; on short phones the pinned vote buttons, the started timer and the
+sheet staying on screen, the sheet's list scrolling by finger, and fast double taps that must not start
+the timer or give up the Imposter's guess), `hebrew.spec.ts` (RTL, Hebrew UI and card, the talk screen and a vote held
+out loud in Hebrew), `word-language.spec.ts` (Hebrew words in the English app), `avatars.spec.ts` (one
+character per Setup row, the picker swap, avatars on the ballot, the Imposter unmasked on Results, the
+Sound effects switch) and `offline.spec.ts` (the shell loads with the network cut once the service worker
+is installed). `screenshots.spec.ts` is not a test: `npm run test:e2e:screenshots` captures review PNGs
+(pre-game screens, the reveal, the talk screen in English and Hebrew, the verbal-vote sheet, the vote and
+the Results variants, including one for a vote held out loud). Selectors are `data-testid` attributes on the screens, so the same helpers
 (`e2e/helpers.ts`) drive both languages. Holding is simulated with synthetic touch pointer events, which
 leaves the mouse free to tap a ballot name while the card is held, like a second finger would.
 

@@ -257,6 +257,7 @@ describe('Talk screen (spoken clues)', () => {
   it('the optional timer starts on tap and pulses through the last 10 s', () => {
     const m = mount(<DiscussionScreen />, atDiscussion());
     const c = m.c;
+    tick(500);
     click(byId(c, 'discussion-timer-start'));
     expect(m.state().round?.discussionEndsAt).not.toBeNull();
     expect(byId(c, 'discussion-clock')?.textContent).toBe('1:00');
@@ -285,10 +286,45 @@ describe('Talk screen (spoken clues)', () => {
     expect((byId(c, 'verbal-confirm') as HTMLButtonElement).disabled).toBe(true);
     click(opts[2]);
     expect(opts[2].getAttribute('aria-checked')).toBe('true');
+    expect(byId(c, 'verbal-confirm')?.textContent).toBe('Confirm');
     click(byId(c, 'verbal-confirm'));
     // p2 is the Imposter: caught, so the guess comes next.
     expect(m.state().phase).toBe('guess');
     expect(m.state().round?.outcome?.verbal).toBe(true);
+  });
+
+  it('absorbs the second tap of a double tap on the last "Got it, pass": vote buttons and Start timer', () => {
+    const m = mount(<DiscussionScreen />, atDiscussion());
+    const c = m.c;
+    for (const id of ['discussion-vote', 'discussion-verbal', 'discussion-timer-start']) {
+      const b = byId(c, id) as HTMLButtonElement;
+      expect(b.disabled, id).toBe(true);
+      expect(b.classList.contains('is-guarded'), id).toBe(true);
+      click(b);
+    }
+    expect(m.state().phase).toBe('discussion');
+    expect(m.state().round?.discussionEndsAt).toBeNull();
+    expect(byId(c, 'verbal-sheet')).toBeNull();
+    tick(500);
+    for (const id of ['discussion-vote', 'discussion-verbal', 'discussion-timer-start']) {
+      expect((byId(c, id) as HTMLButtonElement).disabled, id).toBe(false);
+    }
+  });
+
+  it('the verbal-vote confirm reports once, even if the sheet is still up for a second tap', () => {
+    const m = mount(<DiscussionScreen />, atDiscussion());
+    const c = m.c;
+    tick(500);
+    click(byId(c, 'discussion-verbal'));
+    click(byId(c, 'verbal-nobody'));
+    const confirm = byId(c, 'verbal-confirm')!;
+    // Both taps in one task, before React re-renders the screen away.
+    act(() => {
+      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(m.state().phase).toBe('results');
+    expect(m.state().history).toHaveLength(1);
   });
 
   it('can report that nobody was voted out', () => {
@@ -346,8 +382,36 @@ describe('Guess', () => {
     expect(byId(c, 'guess-category')?.textContent).toContain('Food');
     expect(byId(c, 'guess-input')).not.toBeNull();
     expect((byId(c, 'guess-submit') as HTMLButtonElement).disabled).toBe(true);
+    tick(500);
     click(byId(c, 'guess-giveup'));
     expect(m.state().phase).toBe('results');
+  });
+
+  it('ignores the second tap of the double tap that opened it (the vote\'s last tap lands on "I give up")', () => {
+    const m = mount(<GuessScreen />, atGuess());
+    const c = m.c;
+    const giveUp = byId(c, 'guess-giveup') as HTMLButtonElement;
+    expect(giveUp.disabled).toBe(true);
+    expect(giveUp.classList.contains('is-guarded')).toBe(true);
+    click(giveUp);
+    expect(m.state().phase).toBe('guess');
+    // A typed guess cannot be sent during the guard either (Enter submits the form).
+    const input = byId(c, 'guess-input') as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'pizza');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect((byId(c, 'guess-submit') as HTMLButtonElement).disabled).toBe(true);
+    act(() => {
+      q(c, 'form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(m.state().phase).toBe('guess');
+    tick(500);
+    expect(giveUp.disabled).toBe(false);
+    expect((byId(c, 'guess-submit') as HTMLButtonElement).disabled).toBe(false);
+    click(byId(c, 'guess-submit'));
+    expect(m.state().phase).toBe('results');
+    expect(m.state().round?.guess).toBe('pizza');
   });
 });
 
@@ -456,12 +520,19 @@ describe('Results after a verbal vote', () => {
     let s = reduce(atDiscussion(), { type: 'REPORT_VOTE', votedOutId: 'p1' });
     expect(s.phase).toBe('results');
     const m = mount(<ResultsScreen />, s);
-    expect(q(m.c, '.results__voted')?.textContent).toContain('out loud');
-    expect(q(m.c, '.results__voted')?.textContent).toContain('Yossi');
+    // The voted-out player reads as the one voted out (not as a voter), and a note stands in for the tally.
+    expect(q(m.c, '.results__voted')?.textContent).toBe('Yossi was voted out');
+    expect(byId(m.c, 'results-verbal')?.textContent).toBe('The table voted out loud');
     expect(q(m.c, '.tally')).toBeNull();
     s = reduce(atDiscussion(), { type: 'REPORT_VOTE', votedOutId: null });
     const m2 = mount(<ResultsScreen />, s);
-    expect(q(m2.c, '.results__voted')?.textContent).toContain('nobody');
+    expect(q(m2.c, '.results__voted')?.textContent).toBe('Nobody was voted out');
+    expect(q(m2.c, '.results__sub')?.textContent).toBe('Nobody was voted out');
+    expect(byId(m2.c, 'results-verbal')?.textContent).toBe('The table voted out loud');
+    // A phone vote shows its tally and no note.
+    const m3 = mount(<ResultsScreen />, atResults('nope'));
+    expect(byId(m3.c, 'results-verbal')).toBeNull();
+    expect(q(m3.c, '.tally')).not.toBeNull();
   });
 });
 

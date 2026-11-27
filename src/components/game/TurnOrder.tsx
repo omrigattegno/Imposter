@@ -1,5 +1,5 @@
 /**
- * Clue turn order as a wrapping row of small avatars with the name under each: the current speaker
+ * The spoken clues' turn order (talk screen) as a wrapping row of small avatars with the name under each: the current speaker
  * is lifted and ringed in the accent, done ones are dimmed and ticked, upcoming ones numbered.
  */
 import type { CSSProperties } from 'react';
@@ -19,7 +19,7 @@ export interface TurnOrderItem {
 export function TurnOrder({ items }: { items: TurnOrderItem[] }) {
   const t = useT();
   return (
-    <ol className="turn-list" aria-label={t('clues.order')}>
+    <ol className="turn-list" aria-label={t('talk.order')}>
       {items.map((it, i) => (
         <li key={it.id} className={`turn-seat is-${it.status}`} aria-current={it.status === 'current' ? 'step' : undefined}>
           {/* The entrance animates the face, not the seat: the seat's own transform is the "lifted" state. */}

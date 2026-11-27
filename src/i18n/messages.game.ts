@@ -1,4 +1,4 @@
-/** Strings for Pass-to, Reveal, Clues, Discussion, Vote, Guess, Results, the in-round menu and penalties. */
+/** Strings for Pass-to, Reveal, the talk screen (+ its timer and the verbal-vote sheet), Vote, Guess, Results, the in-round menu and penalties. */
 const en = {
   // Pass-to (shared by Reveal and Vote)
   'pass.to': 'Pass to {name}',
@@ -21,8 +21,8 @@ const en = {
   'reveal.enableSensors': 'Enable lift-to-reveal',
   'reveal.gotIt': 'Got it, pass',
 
-  // Clues
-  'clues.order': 'Turn order',
+  // Talk screen (spoken clues + discussion) and the vote held out loud
+  'talk.order': 'Turn order',
   'talk.hint': 'Clues out loud, going clockwise. Then talk it over.',
   'talk.starts': 'Starts the clues',
   'talk.votePhone': 'Vote on the phone',
@@ -31,12 +31,11 @@ const en = {
   'verbal.title': 'Who did the table vote out?',
   'verbal.hint': 'Tap the player who got the most votes.',
   'verbal.nobody': 'Nobody / a tie',
-  'verbal.confirm': 'Show the result',
-  'results.verbalOut': 'Voted out loud: {name}',
-  'results.verbalNobody': 'Voted out loud: nobody was voted out',
-  'results.subVerbalNobody': 'Nobody was voted out',
+  'verbal.confirm': 'Confirm',
+  'results.verbalNote': 'The table voted out loud',
+  'results.nobodyOut': 'Nobody was voted out',
 
-  // Discussion
+  // Discussion timer
   'discussion.remaining': '{time} remaining',
   'discussion.timeUp': "Time's up",
 
@@ -118,19 +117,18 @@ const he: Record<keyof typeof en, string> = {
   'reveal.enableSensors': 'הפעלת הרמה לחשיפה',
   'reveal.gotIt': 'הבנתי, להעביר',
 
-  'clues.order': 'סדר התורות',
-  'talk.hint': 'רמזים בקול, עם כיוון השעון. אחר כך מתווכחים.',
-  'talk.starts': 'פותח/ת את הרמזים',
+  'talk.order': 'סדר התורות',
+  'talk.hint': 'רמזים בקול, עם כיוון השעון. אחר כך דנים מי המתחזה.',
+  'talk.starts': 'מתחילים עם',
   'talk.votePhone': 'להצביע בטלפון',
   'talk.voteVerbal': 'הצבענו בעל פה',
   'talk.startTimer': 'להפעיל טיימר של {time}',
   'verbal.title': 'את מי השולחן הדיח?',
   'verbal.hint': 'הקישו על מי שקיבל הכי הרבה קולות.',
   'verbal.nobody': 'אף אחד / תיקו',
-  'verbal.confirm': 'להציג תוצאה',
-  'results.verbalOut': 'בהצבעה בעל פה: {name}',
-  'results.verbalNobody': 'בהצבעה בעל פה: אף אחד לא הודח',
-  'results.subVerbalNobody': 'אף אחד לא הודח',
+  'verbal.confirm': 'אישור',
+  'results.verbalNote': 'השולחן הצביע בעל פה',
+  'results.nobodyOut': 'אף אחד לא הודח',
 
   'discussion.remaining': 'נותרו {time}',
   'discussion.timeUp': 'הזמן נגמר',

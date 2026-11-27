@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   addPlayers,
   expectCardHidden,
+  expectTalkScreen,
   gotoHome,
   HEBREW,
   holdDown,
@@ -17,11 +18,12 @@ import {
   otherThan,
   passReveal,
   PLAYERS,
-  playClues,
   readCard,
   setRevealMethod,
   startRound,
   STATE_KEY,
+  verbalOption,
+  voteOnPhone,
   waitForArmed,
 } from './helpers';
 
@@ -120,13 +122,17 @@ test('in-round screens, English, hold mode', async ({ page }) => {
   }
   expect(shotWord && shotImposter).toBe(true);
 
-  await expect(page.getByTestId('clues-screen')).toBeVisible();
-  await shot(page, 'clues-en');
-  await playClues(page, PLAYERS.length, 2);
+  // The talk screen: who starts, the turn order, the idle timer and the two ways to vote.
+  await expectTalkScreen(page, PLAYERS);
+  await page.waitForTimeout(400); // the vote buttons' double-tap guard
+  await shot(page, 'talk-en');
 
-  await expect(page.getByTestId('discussion-screen')).toBeVisible();
+  // The same screen with the optional timer running.
+  await page.getByTestId('discussion-timer-start').click();
+  await expect(page.getByTestId('discussion-clock')).toBeVisible();
+  await page.waitForTimeout(1200);
   await shot(page, 'discussion-en');
-  await page.getByTestId('discussion-vote').click();
+  await voteOnPhone(page);
 
   await expect(page.getByTestId('pass-name')).toHaveText(PLAYERS[0]);
   await shot(page, 'vote-pass-en');
@@ -175,7 +181,6 @@ const HE_SNAPSHOT = {
     language: 'he',
     categoryId: 'professions',
     imposterCount: 1,
-    clueRounds: 2,
     discussionSeconds: 60,
     imposterSeesCategory: true,
     imposterGuess: true,
@@ -192,20 +197,19 @@ const HE_SNAPSHOT = {
     order: ['p1', 'p2', 'p3', 'p4'],
     imposterIds: ['p3'],
     starterId: 'p2',
-    config: { clueRounds: 2, discussionSeconds: 60, imposterSeesCategory: true, imposterGuess: true, penalty: 'dare' },
+    config: { discussionSeconds: 60, imposterSeesCategory: true, imposterGuess: true, penalty: 'dare' },
     revealIndex: 0,
-    clueRound: 1,
-    clueTurn: 0,
     voteIndex: 0,
     votes: {},
     guess: null,
     outcome: null,
+    discussionEndsAt: null,
   },
   history: [{ number: 1, word: 'רופא שיניים', categoryId: 'professions', imposterIds: ['p3'], winner: 'imposter' }],
   usedWords: ['he:professions:רופא שיניים', `he:professions:${HE_WORD}`],
 };
 
-test('in-round screens, Hebrew: long word card and results', async ({ page }) => {
+test('in-round screens, Hebrew: long word card, talk screen, verbal sheet and results', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(([key, value]) => localStorage.setItem(key, value), [STATE_KEY, JSON.stringify(HE_SNAPSHOT)]);
   await page.reload();
@@ -234,8 +238,20 @@ test('in-round screens, Hebrew: long word card and results', async ({ page }) =>
     await passReveal(page);
   }
 
-  await playClues(page, names.length, 2);
-  await page.getByTestId('discussion-vote').click();
+  await expectTalkScreen(page, names);
+  await page.waitForTimeout(400); // the vote buttons' double-tap guard
+  await shot(page, 'talk-he');
+
+  // The verbal-vote sheet in RTL with one name picked, then cancelled: the phone vote follows.
+  await page.getByTestId('discussion-verbal').click();
+  await expect(page.getByTestId('verbal-sheet')).toBeVisible();
+  await verbalOption(page, HE_IMPOSTER).click();
+  await expect(verbalOption(page, HE_IMPOSTER)).toHaveAttribute('aria-checked', 'true');
+  await shot(page, 'verbal-sheet-he');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('verbal-sheet')).toHaveCount(0);
+
+  await voteOnPhone(page);
   for (const name of names) {
     await expect(page.getByTestId('pass-name')).toHaveText(name);
     await waitForArmed(page);
@@ -276,7 +292,6 @@ function resultsSnapshot(winner: 'table' | 'imposter') {
       wordLanguage: 'auto',
       categoryId: 'animals',
       imposterCount: 1,
-      clueRounds: 2,
       discussionSeconds: 60,
       imposterSeesCategory: true,
       imposterGuess: true,
@@ -294,10 +309,8 @@ function resultsSnapshot(winner: 'table' | 'imposter') {
       order: ['p1', 'p2', 'p3', 'p4', 'p5'],
       imposterIds: ['p3'],
       starterId: 'p2',
-      config: { clueRounds: 2, discussionSeconds: 60, imposterSeesCategory: true, imposterGuess: true, penalty: 'dare' },
+      config: { discussionSeconds: 60, imposterSeesCategory: true, imposterGuess: true, penalty: 'dare' },
       revealIndex: 4,
-      clueRound: 2,
-      clueTurn: 4,
       voteIndex: 4,
       votes: tableWin
         ? { p1: 'p3', p2: 'p3', p3: 'p1', p4: 'p3', p5: 'p2' }
@@ -343,3 +356,41 @@ for (const winner of ['table', 'imposter'] as const) {
     await shot(page, `results-${winner}-win-full`, true);
   });
 }
+
+/** Round 2 in English on the talk screen (the five players above): Bob starts, Carol is the Imposter. */
+function talkSnapshot() {
+  const results = resultsSnapshot('table');
+  return {
+    ...results,
+    phase: 'discussion',
+    scores: { p1: 1, p2: 0, p3: 0, p4: 1, p5: 1 },
+    round: { ...results.round, voteIndex: 0, votes: {}, guess: null, outcome: null, discussionEndsAt: null },
+    history: [{ number: 1, word: 'Giraffe', categoryId: 'animals', imposterIds: ['p1'], winner: 'table' }],
+  };
+}
+
+test('vote held out loud, English: the sheet with a name picked, then results without a tally', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [STATE_KEY, JSON.stringify(talkSnapshot())]);
+  await page.reload();
+  const names = EN_PLAYERS.map((p) => p.name);
+  await expectTalkScreen(page, names);
+
+  await page.getByTestId('discussion-verbal').click();
+  await expect(page.getByTestId('verbal-sheet')).toBeVisible();
+  await verbalOption(page, 'Carol').click();
+  await expect(page.getByTestId('verbal-confirm')).toBeEnabled();
+  await shot(page, 'verbal-sheet-en');
+  await page.getByTestId('verbal-confirm').click();
+
+  await expect(page.getByTestId('guess-screen')).toBeVisible();
+  await page.getByTestId('guess-input').fill('Ostrich');
+  await page.getByTestId('guess-submit').click();
+  await expect(page.getByTestId('results-screen')).toBeVisible();
+  await expect(page.locator('.results__voted')).toHaveText('Carol was voted out');
+  await expect(page.getByTestId('results-verbal')).toHaveText('The table voted out loud');
+  await expect(page.getByTestId('results-screen').locator('.tally')).toHaveCount(0);
+  await waitForResultsOpening(page);
+  await shot(page, 'results-verbal-en');
+  await shot(page, 'results-verbal-en-full', true);
+});

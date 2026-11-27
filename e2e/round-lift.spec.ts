@@ -11,6 +11,7 @@ import {
   addPlayers,
   expectCardHidden,
   expectSecretAbsent,
+  expectTalkScreen,
   finishWithGuess,
   gotoHome,
   installFakeSensor,
@@ -18,14 +19,13 @@ import {
   otherThan,
   passReveal,
   PLAYERS,
-  playClues,
   pulseAndMeasure,
   pulseBeta,
   readCard,
   setBeta,
-  skipDiscussion,
   startRound,
   stopFakeSensor,
+  voteOnPhone,
   waitForArmed,
 } from './helpers';
 
@@ -47,7 +47,7 @@ test.describe('round in lift mode', () => {
     await installFakeSensor(context);
   });
 
-  test('lift shows, lower hides, lift again re-shows; vote by lifting; results', async ({ page }) => {
+  test('lift shows, lower hides, lift again re-shows; talk screen; vote by lifting; results', async ({ page }) => {
     test.setTimeout(180_000);
 
     await gotoHome(page);
@@ -97,8 +97,9 @@ test.describe('round in lift mode', () => {
     expect(imposter).not.toBe('');
     await setBeta(page, 5);
 
-    await playClues(page, PLAYERS.length, 2);
-    await skipDiscussion(page);
+    // Straight to the talk screen (spoken clues), then the phone vote.
+    await expectTalkScreen(page, PLAYERS);
+    await voteOnPhone(page);
 
     // Vote: pass -> lift -> tap a name -> lower -> lock and pass (BRIEF "Vote screen").
     for (const name of PLAYERS) {

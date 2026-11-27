@@ -169,21 +169,69 @@ export async function revealAllHold(
   return { word, imposter };
 }
 
-/** Click Next through every clue turn; asserts the round counter on the way. */
-export async function playClues(page: Page, players: number, clueRounds = 2): Promise<void> {
-  await expect(page.getByTestId('clues-screen')).toBeVisible();
-  for (let r = 1; r <= clueRounds; r++) {
-    for (let i = 0; i < players; i++) {
-      await expect(page.getByTestId('clues-round')).toContainText(`${r}`);
-      await page.getByTestId('clues-next').click();
-    }
-  }
+/**
+ * The talk screen that follows the last reveal (phase 'discussion'). Clues and the discussion are
+ * spoken, so the screen only shows who starts, the turn order, the optional timer and the two ways to
+ * vote. Asserts that the starter is the round's `starterId` and that the turn order runs clockwise
+ * (seating order `names`) from the starter; returns the starter's name.
+ */
+export async function expectTalkScreen(page: Page, names: readonly string[]): Promise<string> {
+  await expect(page.getByTestId('discussion-screen')).toBeVisible();
+  const starterEl = page.getByTestId('talk-starter');
+  await expect(starterEl).not.toBeEmpty();
+  const starter = ((await starterEl.textContent()) ?? '').trim();
+
+  await expect.poll(async () => (await readSnapshot(page))?.phase).toBe('discussion');
+  const snapshot = await readSnapshot(page);
+  const starterId = (snapshot?.round as { starterId?: string } | null | undefined)?.starterId;
+  const players = (snapshot?.players as Array<{ id: string; name: string }> | undefined) ?? [];
+  expect(starter).toBe(players.find((p) => p.id === starterId)?.name);
+
+  const i = names.indexOf(starter);
+  expect(i, `starter ${starter} sits at the table`).toBeGreaterThanOrEqual(0);
+  await expect(page.locator('.turn-seat__name')).toHaveText([...names.slice(i), ...names.slice(0, i)]);
+  await expect(page.getByTestId('discussion-vote')).toBeVisible();
+  await expect(page.getByTestId('discussion-verbal')).toBeVisible();
+  return starter;
 }
 
-export async function skipDiscussion(page: Page): Promise<void> {
-  await expect(page.getByTestId('discussion-screen')).toBeVisible();
+/** Talk screen -> "Vote on the phone" -> the private vote's first Pass screen. */
+export async function voteOnPhone(page: Page): Promise<void> {
+  await expect(page.getByTestId('talk-starter')).not.toBeEmpty();
   await page.getByTestId('discussion-vote').click();
   await expect(page.getByTestId('vote-screen')).toBeVisible();
+}
+
+/** The verbal-vote sheet option for `name` (exact name match), or "Nobody / a tie" for null. */
+export function verbalOption(page: Page, name: string | null) {
+  const sheet = page.getByTestId('verbal-sheet');
+  if (name === null) return sheet.getByTestId('verbal-nobody');
+  return sheet.getByTestId('verbal-opt').filter({ has: page.getByText(name, { exact: true }) });
+}
+
+/**
+ * Talk screen -> "We voted out loud" -> tap who the table voted out (null = nobody / a tie) -> confirm.
+ * The sheet lists every player at the table (`names`, when given) plus "Nobody", and its confirm button
+ * stays disabled until one is picked.
+ */
+export async function reportVerbalVote(page: Page, votedOut: string | null, names?: readonly string[]): Promise<void> {
+  await page.getByTestId('discussion-verbal').click();
+  const sheet = page.getByTestId('verbal-sheet');
+  await expect(sheet).toBeVisible();
+  const confirm = page.getByTestId('verbal-confirm');
+  await expect(confirm).toBeDisabled();
+  if (names) {
+    const options = sheet.getByTestId('verbal-opt');
+    await expect(options).toHaveCount(names.length);
+    for (const name of names) await expect(verbalOption(page, name)).toHaveCount(1);
+    await expect(sheet.getByTestId('verbal-nobody')).toHaveCount(1);
+  }
+  const option = verbalOption(page, votedOut);
+  await option.click();
+  await expect(option).toHaveAttribute('aria-checked', 'true');
+  await expect(sheet.locator('[aria-checked="true"]')).toHaveCount(1);
+  await confirm.click();
+  await expect(sheet).toHaveCount(0);
 }
 
 /** Hold mode: every player votes for `pick(voter)` (hold, tap a name, release, lock). */

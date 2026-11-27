@@ -2,6 +2,8 @@
  * Guess: the caught Imposter (guessingImposter) types one guess at the secret word, under their own
  * shocked, unmasked-to-be avatar and a "Caught!" sticker.
  * Submit -> SUBMIT_GUESS {guess}; "I give up" -> SUBMIT_GUESS {guess: ''}.
+ * Both buttons are tap-guarded: the screen opens from the last "Lock vote and pass" or the verbal
+ * vote's confirm, and the second tap of a double tap there must not give up the guess.
  */
 import { useState, type FormEvent } from 'react';
 import { Avatar } from '../avatars';
@@ -11,6 +13,7 @@ import { TopBar } from '../components/TopBar';
 import { useAvatars } from '../components/game/avatarOf';
 import { guessingImposter } from '../game/engine';
 import { useGame } from '../game/store';
+import { useTapGuard } from '../hooks/useTapGuard';
 import { useT } from '../i18n';
 import '../styles/game.css';
 
@@ -19,6 +22,7 @@ export function GuessScreen() {
   const { state, dispatch } = useGame();
   const avatarOf = useAvatars();
   const [guess, setGuess] = useState('');
+  const [guarded] = useTapGuard();
   const round = state.round;
   const imposter = guessingImposter(state);
   if (!round || !imposter) return null;
@@ -27,11 +31,13 @@ export function GuessScreen() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!trimmed) return;
+    if (!trimmed || guarded) return;
     dispatch({ type: 'SUBMIT_GUESS', guess: trimmed });
   };
 
-  const giveUp = () => dispatch({ type: 'SUBMIT_GUESS', guess: '' });
+  const giveUp = () => {
+    if (!guarded) dispatch({ type: 'SUBMIT_GUESS', guess: '' });
+  };
 
   return (
     <main className="screen guess anim-screen-enter" data-testid="guess-screen">
@@ -79,10 +85,26 @@ export function GuessScreen() {
             dir="auto"
             maxLength={60}
           />
-          <Button type="submit" variant="primary" size="xl" block data-testid="guess-submit" disabled={!trimmed}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="xl"
+            block
+            className={guarded && trimmed ? 'is-guarded' : ''}
+            data-testid="guess-submit"
+            disabled={!trimmed || guarded}
+          >
             {t('guess.submit')}
           </Button>
-          <Button variant="ghost" size="l" block data-testid="guess-giveup" onClick={giveUp}>
+          <Button
+            variant="ghost"
+            size="l"
+            block
+            className={guarded ? 'is-guarded' : ''}
+            data-testid="guess-giveup"
+            disabled={guarded}
+            onClick={giveUp}
+          >
             {t('guess.giveUp')}
           </Button>
         </form>

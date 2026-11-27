@@ -117,7 +117,7 @@ export function ResultsScreen() {
         : t('results.subCaught')
       : outcome.tie
         ? outcome.verbal
-          ? t('results.subVerbalNobody')
+          ? t('results.nobodyOut')
           : t('results.subTie')
         : outcome.imposterCaught
           ? t('results.subGuessed')
@@ -207,14 +207,18 @@ export function ResultsScreen() {
         <section className="card anim-slide-up anim-delay-1" aria-label={t('results.votes')}>
           <h3 className="card__title">{t('results.votes')}</h3>
           <p className="results__voted">
-            {outcome.verbal
-              ? outcome.votedOutId
-                ? t('results.verbalOut', { name: name(outcome.votedOutId) })
-                : t('results.verbalNobody')
+            {outcome.verbal && !outcome.votedOutId
+              ? t('results.nobodyOut')
               : outcome.tie || !outcome.votedOutId
                 ? t('results.tie')
                 : t('results.votedOut', { name: name(outcome.votedOutId) })}
           </p>
+          {/* A vote held out loud has no tally: say so, so the card does not read as a missing count. */}
+          {outcome.verbal && (
+            <p className="results__verbal" data-testid="results-verbal">
+              {t('results.verbalNote')}
+            </p>
+          )}
           {!outcome.verbal && (
             <ul className="tally">
               {tally.map((row) => (

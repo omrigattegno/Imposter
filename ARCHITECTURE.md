@@ -13,8 +13,8 @@ src/
     rng.ts         crypto rng, seededRng (tests), pickOne/pickWeighted/shuffle, newId
     guess.ts       normalizeText + guessMatches (case/whitespace/punctuation-insensitive, Hebrew ה-prefix tolerant)
     engine.ts      reduce(state, action), createInitialState, prepareRound (randomness), selectors, validation
-    storage.ts     localStorage snapshot (resume after refresh; upgradeState fills fields older snapshots lack),
-                   last players, saved settings, detectLanguage
+    storage.ts     localStorage snapshot (resume after refresh; upgradeState fills fields older snapshots lack
+                   and moves the retired 'clues' phase on to 'discussion'), last players, saved settings, detectLanguage
     store.tsx      <GameProvider>, useGame() -> { state, dispatch, startRound, addPlayer, packs }, useGameState();
                    bootState() pre-fills last game's players once per boot when there is no snapshot; follows
                    the 'storage' event so a second window (tab + installed app) adopts the newer snapshot
@@ -32,8 +32,9 @@ src/
                InstallPrompt, GameMenu (bottom sheet)
                pregame/: Logo, HeroScene, HowToArt, LiftIllustration, PlayerList, AvatarPicker (SET_AVATAR),
                CategoryPicker, CustomPacks, SettingRow (+ OnOffSwitch), LanguageToggle, BackButton
-               game/: PassTo, SecretCard, HoldButton, RevealControls, TurnOrder, AvatarRing, SpeechBubble,
-               Scoreboard, PenaltyCard, Ring, ProgressDots, avatarOf (seat fallback for old snapshots)
+               game/: PassTo, SecretCard, HoldButton, RevealControls, TurnOrder, SpeechBubble,
+               Scoreboard, PenaltyCard, Ring, ProgressDots, VerbalVoteSheet (REPORT_VOTE), avatarOf (seat
+               fallback for old snapshots)
   screens/     one file per screen; GameScreen.tsx switches on state.phase
   styles/      tokens.css (design tokens), base.css, motion.css (anim-* utilities), pregame.css, game.css
   nav.tsx      useNav(): screen stack for home/howto/setup/settings/game; keeps one History guard entry
@@ -44,15 +45,18 @@ src/
 
 ## State machine (src/game/engine.ts)
 
-Phases: `setup -> reveal -> clues -> discussion -> vote -> [guess] -> results`.
+Phases: `setup -> reveal -> discussion (talk screen) -> vote | REPORT_VOTE -> [guess] -> results`.
+
+Clues and the discussion are spoken, so there is no clue phase and no clue-rounds setting: once the last
+player has seen their card (and passed the phone on clockwise) the app shows the talk screen, and the table
+either votes privately on the phone or votes out loud and the host reports the result.
 
 | Phase | Who holds the phone | Action to advance |
 |---|---|---|
 | setup | host | `START_ROUND` (built by `prepareRound(state, packs, rng)`; use `useGame().startRound()`) |
-| reveal | `currentRevealer(state)` = `round.order[round.revealIndex]` | `REVEAL_NEXT` (after the last player -> clues) |
-| clues | table; `currentSpeaker(state)`; `clueOrder(round)` starts at `starterId`; `round.clueRound` / `round.config.clueRounds` | `CLUE_NEXT` (after last turn of last round -> discussion, or -> vote when `config.discussionSeconds === 0`) |
-| discussion | table | `DISCUSSION_START {endsAt}` once on mount (DiscussionScreen dispatches `Date.now() + config.discussionSeconds * 1000` when `round.discussionEndsAt` is null; the reducer ignores it otherwise, so StrictMode/remounts keep the first deadline and a reload resumes the countdown), then `DISCUSSION_DONE` |
-| vote | `currentVoter(state)`; ballot = `ballotFor(state, voterId)` (excludes self) | `CAST_VOTE {voterId, votedId}` (after last voter -> guess if Imposter caught && config.imposterGuess, else results) |
+| reveal | `currentRevealer(state)` = `round.order[round.revealIndex]` | `REVEAL_NEXT` (after the last player -> discussion) |
+| discussion | table; talk screen (`DiscussionScreen`): who starts (`round.starterId`), the turn order `clueOrder(round)` (clockwise from the starter), an optional timer, two vote buttons pinned to the bottom (they and *Start timer* ignore taps for `TAP_GUARD_MS` after mount, like Guess's buttons) | `DISCUSSION_START {endsAt}` only when someone taps *Start timer* (offered when `config.discussionSeconds > 0`; the screen dispatches `Date.now() + config.discussionSeconds * 1000`; the reducer ignores it once `round.discussionEndsAt` is set, so a reload resumes the countdown). Then `DISCUSSION_DONE` (*Vote on the phone* -> vote) or `REPORT_VOTE {votedOutId \| null}` (*We voted out loud*: `VerbalVoteSheet`, the host taps who was voted out or *Nobody / a tie*; -> guess if an Imposter was named && config.imposterGuess, else results) |
+| vote | `currentVoter(state)`; ballot = `ballotFor(state, voterId)` (excludes self) | `CAST_VOTE {voterId, votedId}` (after last voter -> guess if Imposter caught && config.imposterGuess, else results). `REPORT_VOTE` is also accepted here (abandons the phone vote; its votes are cleared) |
 | guess | `guessingImposter(state)` types a guess | `SUBMIT_GUESS {guess}` -> results |
 | results | table; `round.outcome`, `scoreboard(state)` | `START_ROUND` (next round), `EDIT_PLAYERS` (-> setup, keeps scores), `END_GAME` (-> setup, clears scores/history/usedWords) |
 
@@ -67,7 +71,10 @@ that id so the score and Imposter history return; `END_GAME` clears the bench. `
 players only. The reducer never reads the clock: screens pass `Date.now()` in the action (`DISCUSSION_START`).
 
 Outcome rules (`RoundOutcome`): plurality vote; a tie at the top means nobody is caught (`votedOutId = null`,
-`tie = true`) and the Imposter wins. Caught + correct guess -> Imposter wins. Points: table win = 1 to each
+`tie = true`) and the Imposter wins. A vote held out loud (`REPORT_VOTE`) takes the reported player as
+`votedOutId` (null = nobody / a tie, so `tie = true`), with `tally = {}`, `round.votes = {}` and
+`verbal: true`; scoring and the guess are the same, and Results then says "X was voted out" (or "Nobody was
+voted out") with "The table voted out loud" in place of the tally. Caught + correct guess -> Imposter wins. Points: table win = 1 to each
 non-Imposter; Imposter survives = 3; caught but guesses right = 2 (constants.ts). With two Imposters the
 voted-out Imposter guesses; both Imposters score together.
 
@@ -80,7 +87,8 @@ last. Custom (host-typed) packs match every difficulty.
 
 Snapshot validation (`isGameState`): a non-null round must have `word.word`, `config`, indices inside
 `order`, `imposterIds`/`starterId` in `order`, and an `outcome` in the guess/results phases; otherwise the
-snapshot is dropped and the app boots fresh rather than rendering a blank phase screen.
+snapshot is dropped and the app boots fresh rather than rendering a blank phase screen. The retired `clues`
+phase is still accepted, and `upgradeState` resumes such a snapshot on the talk screen (`discussion`).
 
 ## i18n
 
@@ -119,6 +127,8 @@ No external fonts (offline): the system font stack is in tokens.css.
 - End-to-end: `npm run build && npx playwright test` (e2e/, mobile Chromium against `vite preview`). Screens
   and controls carry `data-testid` attributes (`home-play`, `setup-start`, `secret-card`, `hold-button`,
   `ballot-opt`, `player-avatar` / `avatar-picker` / `avatar-opt` (with `data-avatar`, `data-taken`),
-  `settings-sounds-on|off`, `results-banner`, ...); keep them when restyling. The Results screen exposes
+  `settings-sounds-on|off`, talk screen `discussion-screen` / `talk-starter` / `discussion-timer-start` /
+  `discussion-clock` / `discussion-vote` / `discussion-verbal`, verbal sheet `verbal-sheet` / `verbal-opt`
+  (with `data-player-id`) / `verbal-nobody` / `verbal-confirm`, `results-banner`, `results-verbal`, ...); keep them when restyling. The Results screen exposes
   `data-stage` (0-2) for its opening sequence. `npm run test:e2e:screenshots` captures review PNGs.
 - Deps are installed; do not run `npm install` from parallel builders.

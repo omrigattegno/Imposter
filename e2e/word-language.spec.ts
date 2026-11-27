@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addPlayers, gotoHome, HEBREW, openSetup, PLAYERS, revealAllHold, startRound } from './helpers';
+import { addPlayers, expectTalkScreen, gotoHome, HEBREW, openSetup, PLAYERS, revealAllHold, startRound } from './helpers';
 
 test.describe('word language', () => {
   test('English app with Hebrew words: Hebrew categories and cards, no category for word holders', async ({ page }) => {
@@ -38,6 +38,8 @@ test.describe('word language', () => {
         }
       },
     });
-    await expect(page.getByTestId('clues-screen')).toBeVisible();
+    // The round goes on to the talk screen as usual (English UI around the Hebrew words).
+    await expectTalkScreen(page, PLAYERS);
+    await expect(page.getByTestId('discussion-vote')).toHaveText('Vote on the phone');
   });
 });

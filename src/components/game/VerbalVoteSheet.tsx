@@ -1,9 +1,12 @@
 /**
  * Bottom sheet for a vote held out loud: the host taps who the table voted out (or "Nobody / tie")
  * and confirms; REPORT_VOTE then runs the same outcome as the phone vote (guess or results).
- * Markup reuses the confirm sheet (Modal.css) and the ballot option styles.
+ * Markup reuses the confirm sheet (Modal.css) and the ballot option styles; the option list scrolls
+ * (by finger too: see .verbal-sheet__opts) when the table does not fit a short phone.
+ * Confirm reports once per opening; the second tap of a double tap then lands on the next screen,
+ * whose buttons have their own tap guard (GuessScreen).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Avatar } from '../../avatars';
 import { useGame } from '../../game/store';
 import { useT } from '../../i18n';
@@ -20,12 +23,14 @@ export function VerbalVoteSheet({ open, onClose }: { open: boolean; onClose: () 
   const { state, dispatch } = useGame();
   const avatarOf = useAvatars();
   const [selected, setSelected] = useState<string | null>(null);
+  const confirmedRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
       setSelected(null);
       return;
     }
+    confirmedRef.current = false;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -36,7 +41,8 @@ export function VerbalVoteSheet({ open, onClose }: { open: boolean; onClose: () 
   const players = round.order.map((id) => state.players.find((p) => p.id === id)).filter((p) => !!p);
 
   const confirm = () => {
-    if (selected === null) return;
+    if (selected === null || confirmedRef.current) return;
+    confirmedRef.current = true;
     dispatch({ type: 'REPORT_VOTE', votedOutId: selected === NOBODY ? null : selected });
     onClose();
   };

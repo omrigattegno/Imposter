@@ -18,7 +18,9 @@
                          children without inline styles). --stagger-step overrides the 70 ms.
      .anim-delay-1 .. 4  fixed delays of 100/200/300/400 ms for one-offs.
    All entrance animations use `animation-fill-mode: both`, so a delayed element is invisible until
-   its turn. */
+   its turn, except .anim-screen-enter (`backwards`): a transform held after the animation would make
+   the <main class="screen"> the containing block of its position: fixed sheets and modals, which then
+   cover the whole (scrolled) screen instead of the viewport and can open below the fold. */
 
 @keyframes anim-pop-in {
   from {
@@ -145,7 +147,7 @@
   animation: anim-slide-up 240ms var(--ease) both;
 }
 .anim-screen-enter {
-  animation: anim-screen-enter 220ms var(--ease) both;
+  animation: anim-screen-enter 220ms var(--ease) backwards;
 }
 .anim-pulse {
   animation: anim-pulse 1.2s ease-in-out infinite;

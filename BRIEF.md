@@ -121,3 +121,4 @@ Later: Undercover and Mr. White modes; Multi-phone mode; Sound and haptics on re
 - Imposter sees category by default? → On by default, toggle in Settings.
 - Name → "Imposter" (Hebrew: מתחזה).
 - Lift threshold angles → constants in src/game/constants.ts for tuning on real tables.
+- (Nov 27, 2026) Clues and discussion → spoken. The app goes from the reveal straight to a talk screen with the starting player (clockwise turn order), an optional discussion timer, and two ways to vote: on the phone in private, or out loud with the host tapping who was voted out (or nobody). The clue-rounds setting was removed.

@@ -1,12 +1,15 @@
 /**
- * A complete round in Hold-to-reveal mode on a phone-sized Chromium, plus resume after a refresh
- * (mid-clues and mid-discussion), the "Imposter sees the category: Off" rule on the Guess screen, and
- * the two-finger ballot gesture (hold with one finger, tap a name with another) driven through CDP.
+ * A complete round in Hold-to-reveal mode on a phone-sized Chromium: the reveal goes straight to the
+ * talk screen (clues and the discussion are spoken), whose optional timer only runs once started and
+ * survives a refresh, then the phone vote. Also the "Imposter sees the category: Off" rule on the Guess
+ * screen (with the timer Off, so the talk screen offers none), and the two-finger ballot gesture (hold
+ * with one finger, tap a name with another) driven through CDP.
  */
 import { expect, test, type Locator } from '@playwright/test';
 import {
   addPlayers,
   expectCardHidden,
+  expectTalkScreen,
   finishWithGuess,
   gotoHome,
   holdDown,
@@ -16,21 +19,20 @@ import {
   parseClock,
   pickSetting,
   PLAYERS,
-  playClues,
   readCard,
   readRound,
   readSnapshot,
   revealAllHold,
   seedSnapshot,
   setRevealMethod,
-  skipDiscussion,
   startRound,
   voteAllHold,
+  voteOnPhone,
   waitForArmed,
 } from './helpers';
 
 test.describe('round in hold mode', () => {
-  test('setup, reveal, clues, discussion, vote, guess, results, next round; resume after reload', async ({ page }) => {
+  test('setup, reveal, talk screen and its timer, vote, guess, results, next round; resume after reload', async ({ page }) => {
     test.setTimeout(180_000);
 
     await gotoHome(page);
@@ -41,37 +43,52 @@ test.describe('round in hold mode', () => {
 
     // Reveal: every player gets the pass screen, holds to see the card, releases, looks again, passes.
     const { word, imposter } = await revealAllHold(page, PLAYERS);
-    await expect(page.getByTestId('clues-screen')).toBeVisible();
 
-    // The snapshot is in localStorage and a refresh mid-round lands back on the same phase.
+    // Once everyone has seen their card the app goes straight to the talk screen: who starts, and the
+    // clockwise turn order from them. The clues and the discussion happen out loud.
+    const starter = await expectTalkScreen(page, PLAYERS);
+
+    // The snapshot is in localStorage and a refresh mid-round lands back on the same phase and starter.
     const snapshot = await readSnapshot(page);
-    expect(snapshot?.phase).toBe('clues');
+    expect(snapshot?.phase).toBe('discussion');
     expect((snapshot?.round as { number: number }).number).toBe(1);
     await page.reload();
-    await expect(page.getByTestId('clues-screen')).toBeVisible();
-    await expect(page.getByTestId('clues-round')).toContainText('1');
-    await expect(page.getByTestId('clues-speaker')).not.toBeEmpty();
+    expect(await expectTalkScreen(page, PLAYERS)).toBe(starter);
 
-    // Two clue rounds x four players, then the discussion.
-    await playClues(page, PLAYERS.length, 2);
-
-    // The discussion deadline is persisted with the round: a refresh keeps counting down from where it
-    // was instead of restarting the full minute.
-    const discussion = page.getByTestId('discussion-screen');
+    // The discussion timer is optional: with the default 60 s it is offered, but idle until tapped.
+    const startTimer = page.getByTestId('discussion-timer-start');
     const clock = page.getByTestId('discussion-clock');
-    await expect(discussion).toBeVisible();
+    await expect(startTimer).toBeVisible();
+    await expect(startTimer).toContainText('1:00');
+    await page.waitForTimeout(1200);
+    await expect(clock).toHaveCount(0);
+    expect((await readRound(page))?.discussionEndsAt).toBeNull();
+
+    // Started, it counts down from the minute.
+    await startTimer.click();
+    await expect(startTimer).toHaveCount(0);
+    await expect(clock).toBeVisible();
+    await expect.poll(async () => parseClock(await clock.textContent())).toBeLessThan(60);
     await page.waitForTimeout(2500);
     const endsAt = (await readRound(page))?.discussionEndsAt;
     expect(typeof endsAt).toBe('number');
     const before = parseClock(await clock.textContent());
-    expect(before).toBeLessThan(60);
+    expect(before).toBeLessThanOrEqual(58);
+    expect(before).toBeGreaterThan(50);
+
+    // The deadline is persisted with the round: a refresh keeps counting down from where it was instead
+    // of restarting the full minute, and the Start button is not offered again.
     await page.reload();
-    await expect(discussion).toBeVisible();
+    await expectTalkScreen(page, PLAYERS);
+    await expect(clock).toBeVisible();
+    await expect(startTimer).toHaveCount(0);
     const after = parseClock(await clock.textContent());
     expect(after).toBeLessThanOrEqual(before);
     expect(after).toBeGreaterThan(0);
     expect((await readRound(page))?.discussionEndsAt).toBe(endsAt);
-    await skipDiscussion(page);
+
+    // Vote on the phone, privately, as before.
+    await voteOnPhone(page);
 
     // Everyone (but the Imposter) votes for the Imposter -> caught -> the Imposter guesses correctly.
     await voteAllHold(page, PLAYERS, (voter) => (voter === imposter ? otherThan(PLAYERS, imposter) : imposter));
@@ -117,9 +134,10 @@ test.describe('round in hold mode', () => {
     await expect(page.getByTestId('settings-screen')).toBeVisible();
     await page.getByTestId('settings-reveal-hold').click();
     await pickSetting(page, 'Imposter sees the category', 'Off');
-    // Shorter round: one clue round and no discussion timer (clues go straight to the vote).
-    await page.getByTestId('settings-clue-rounds-1').click();
-    await page.getByTestId('settings-discussion-0').click();
+    // Discussion timer Off: the talk screen then offers no timer at all.
+    const timerOff = page.getByTestId('settings-discussion-0');
+    await timerOff.click();
+    await expect(timerOff).toHaveAttribute('aria-checked', 'true');
     await page.getByTestId('settings-back').click();
     await expect(page.getByTestId('setup-screen')).toBeVisible();
     await addPlayers(page, PLAYERS);
@@ -138,8 +156,11 @@ test.describe('round in hold mode', () => {
       },
     });
 
-    await playClues(page, PLAYERS.length, 1);
-    await expect(page.getByTestId('vote-screen')).toBeVisible(); // discussion Off
+    await expectTalkScreen(page, PLAYERS);
+    await expect(page.getByTestId('discussion-timer-start')).toHaveCount(0); // timer Off
+    await expect(page.getByTestId('discussion-clock')).toHaveCount(0);
+    expect((await readRound(page))?.config).toMatchObject({ discussionSeconds: 0 });
+    await voteOnPhone(page);
     await voteAllHold(page, PLAYERS, (voter) => (voter === imposter ? otherThan(PLAYERS, imposter) : imposter));
 
     // The rule frozen into the round governs the Guess screen too: no category line at all.
@@ -223,7 +244,6 @@ const VOTE_SNAPSHOT = {
     language: 'en',
     categoryId: 'food',
     imposterCount: 1,
-    clueRounds: 2,
     discussionSeconds: 60,
     imposterSeesCategory: true,
     imposterGuess: true,
@@ -240,10 +260,8 @@ const VOTE_SNAPSHOT = {
     order: ['p1', 'p2', 'p3', 'p4'],
     imposterIds: ['p3'],
     starterId: 'p2',
-    config: { clueRounds: 2, discussionSeconds: 60, imposterSeesCategory: true, imposterGuess: true, penalty: 'off' },
+    config: { discussionSeconds: 60, imposterSeesCategory: true, imposterGuess: true, penalty: 'off' },
     revealIndex: 3,
-    clueRound: 2,
-    clueTurn: 3,
     voteIndex: 0,
     votes: {},
     guess: null,
